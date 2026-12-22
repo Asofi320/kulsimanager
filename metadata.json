@@ -1,0 +1,6 @@
+{
+  "name": "Article Preview & Link Manager",
+  "description": "Advanced HTML article editor, spintax processor, shortcode link manager, and sandboxed live preview workspace for SEO publishers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
