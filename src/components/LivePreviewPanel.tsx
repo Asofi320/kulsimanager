@@ -11,7 +11,7 @@ import {
   Smartphone,
   Tablet,
 } from 'lucide-react';
-import type { PreviewViewport } from '../types';
+import type { PreviewViewport, SpintaxOrder } from '../types';
 import {
   buildPreviewSourceHtml,
   buildPreviewSrcDoc,
@@ -34,6 +34,11 @@ interface LivePreviewPanelProps {
   bulkTotalBatches?: number;
   onPrevBulkBatch?: () => void;
   onNextBulkBatch?: () => void;
+  spintaxOrder?: SpintaxOrder;
+  sequenceIndex?: number;
+  sequenceTotal?: number;
+  onPrevSequence?: () => void;
+  onNextSequence?: () => void;
   onCopySource?: (sourceCode: string) => void;
   onCopySlug?: (slug: string) => void;
 }
@@ -60,6 +65,11 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   bulkTotalBatches = 0,
   onPrevBulkBatch,
   onNextBulkBatch,
+  spintaxOrder = 'sequence',
+  sequenceIndex = 0,
+  sequenceTotal = 1,
+  onPrevSequence,
+  onNextSequence,
   onCopySource,
   onCopySlug,
 }) => {
@@ -244,6 +254,29 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
             : 'Rendered article preview HTML source (with H1 title & placed links)'}
         </span>
         <div className="flex items-center gap-3">
+          {spintaxOrder === 'sequence' && sequenceTotal > 1 && onPrevSequence && onNextSequence && (
+            <div className="flex items-center gap-1 text-[11px]">
+              <button
+                type="button"
+                onClick={onPrevSequence}
+                title="Previous sequential spintax"
+                className="p-0.5 rounded hover:bg-[#1e293b] text-slate-300 hover:text-white transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="tabular-nums text-emerald-300 whitespace-nowrap">
+                Seq {(sequenceIndex % sequenceTotal) + 1}/{sequenceTotal}
+              </span>
+              <button
+                type="button"
+                onClick={onNextSequence}
+                title="Next sequential spintax"
+                className="p-0.5 rounded hover:bg-[#1e293b] text-slate-300 hover:text-white transition-colors"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {bulkTotalBatches > 1 && onPrevBulkBatch && onNextBulkBatch && (
             <div className="flex items-center gap-1 text-[11px]">
               <button

@@ -37,6 +37,7 @@ import type {
   PreviewViewport,
   ShortcodeKey,
   SpinMode,
+  SpintaxOrder,
   SpinVariation,
   TargetUrlEntry,
   TranslationResult,
@@ -67,7 +68,9 @@ import {
 import {
   createSeededRng,
   generateSpintaxVariations,
+  getMaxGroupOptionCount,
   spinSpintaxHtmlSafe,
+  spinSpintaxInSequence,
 } from './utils/spintax';
 import { loadWorkspace, saveWorkspace } from './utils/storage';
 
@@ -130,7 +133,7 @@ export default function App() {
   const editorRef = useRef<HtmlCodeEditorHandle | null>(null);
   const bottomSectionRef = useRef<HTMLElement | null>(null);
 
-  const [articles, setArticles] = useState<Article[]>(() => [createNewArticle(1, true)]);
+  const [articles, setArticles] = useState<Article[]>(() => [createNewArticle(1)]);
   const [activeArticleId, setActiveArticleId] = useState<string>('');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [hydrated, setHydrated] = useState(false);
@@ -139,6 +142,8 @@ export default function App() {
   const [targetLanguage, setTargetLanguage] = useState<string>("Don't Translate");
   const [customLanguage, setCustomLanguage] = useState<string>('');
   const [spinMode, setSpinMode] = useState<SpinMode>('spin-both');
+  const [spintaxOrder, setSpintaxOrder] = useState<SpintaxOrder>('sequence');
+  const [sequenceIndex, setSequenceIndex] = useState<number>(0);
   const [translateAnchors, setTranslateAnchors] = useState<boolean>(false);
   const [variationCount, setVariationCount] = useState<number>(3);
   const [previewSeed, setPreviewSeed] = useState<number>(101);
@@ -190,9 +195,21 @@ export default function App() {
     (async () => {
       const saved = await loadWorkspace();
       if (mounted && saved && Array.isArray(saved.articles) && saved.articles.length > 0) {
-        setArticles(saved.articles);
-        const found = saved.articles.find((a) => a.id === saved.activeArticleId);
-        setActiveArticleId(found ? found.id : saved.articles[0].id);
+        const isOnlyLegacySample =
+          saved.articles.length === 1 &&
+          saved.articles[0].name === 'Technical SEO Workflow Guide' &&
+          saved.articles[0].siteBaseDomain === 'example-seo-agency.com' &&
+          saved.articles[0].title.includes('{Technical SEO|Search Engine Optimization}');
+
+        if (isOnlyLegacySample) {
+          const blank = createNewArticle(1);
+          setArticles([blank]);
+          setActiveArticleId(blank.id);
+        } else {
+          setArticles(saved.articles);
+          const found = saved.articles.find((a) => a.id === saved.activeArticleId);
+          setActiveArticleId(found ? found.id : saved.articles[0].id);
+        }
         if (saved.settings) {
           setSettings({
             ...DEFAULT_SETTINGS,
@@ -265,23 +282,35 @@ export default function App() {
     [bulkLinks]
   );
 
+  const sequenceTotal = useMemo(() => {
+    const titleMax = getMaxGroupOptionCount(activeArticle.title || activeArticle.defaultTitle || '');
+    const bodyMax = getMaxGroupOptionCount(activeArticle.originalHtml || '');
+    return Math.max(titleMax, bodyMax, 1);
+  }, [activeArticle.title, activeArticle.defaultTitle, activeArticle.originalHtml]);
+
   const resolveHtmlForArticle = useCallback(
     (
       rawHtml: string,
       article: Article,
       batchIndexOverride?: number,
-      seedOverride?: number
+      seedOverride?: number,
+      seqOverride?: number
     ): { html: string; replacedCount: number; bulkAssignedCount: number; unresolvedTokens: Array<{ token: string; line: number }> } => {
       const bulkCfg = article.bulkLinks ?? DEFAULT_BULK_LINKS;
       const effectiveBatchIdx = batchIndexOverride !== undefined ? batchIndexOverride : bulkCfg.batchIndex;
       const effectiveSeed = (seedOverride !== undefined ? seedOverride : previewSeed) + effectiveBatchIdx * 7919;
+      const effectiveSeq = (seqOverride !== undefined ? seqOverride : sequenceIndex) + effectiveBatchIdx;
       const spinRng = createSeededRng(effectiveSeed);
       const anchorRng = createSeededRng(effectiveSeed + 104729);
 
       // Spin Article HTML Body automatically in preview when spin-both or variations mode is active
       const shouldSpinBody =
         !isShowingProcessed && (spinMode === 'spin-both' || spinMode === 'variations');
-      const spunHtml = shouldSpinBody ? spinSpintaxHtmlSafe(rawHtml, spinRng) : rawHtml;
+      const spunHtml = shouldSpinBody
+        ? spintaxOrder === 'sequence'
+          ? spinSpintaxInSequence(rawHtml, effectiveSeq)
+          : spinSpintaxHtmlSafe(rawHtml, spinRng)
+        : rawHtml;
 
       const batch = buildBulkTargetEntries(bulkCfg, effectiveBatchIdx);
       const validTargets = article.targetUrls.filter((entry) => entry.url.trim().length > 0);
@@ -314,7 +343,7 @@ export default function App() {
         unresolvedTokens: replaced.unresolvedTokens,
       };
     },
-    [isShowingProcessed, previewSeed, settings.shortcodeConfigs, spinMode]
+    [isShowingProcessed, previewSeed, sequenceIndex, settings.shortcodeConfigs, spinMode, spintaxOrder]
   );
 
   // Derived shortcode-resolved HTML for live preview (never overwrites originalHtml!)
@@ -329,8 +358,11 @@ export default function App() {
   const previewTitle = useMemo(() => {
     const rawTitle = activeArticle.title || activeArticle.defaultTitle || '';
     if (spinMode === 'none') return rawTitle;
+    if (spintaxOrder === 'sequence') {
+      return spinSpintaxInSequence(rawTitle, sequenceIndex + bulkLinks.batchIndex);
+    }
     return spinSpintaxHtmlSafe(rawTitle, createSeededRng(previewSeed + 997 + bulkLinks.batchIndex * 31));
-  }, [activeArticle.title, activeArticle.defaultTitle, spinMode, previewSeed, bulkLinks.batchIndex]);
+  }, [activeArticle.title, activeArticle.defaultTitle, spinMode, spintaxOrder, sequenceIndex, previewSeed, bulkLinks.batchIndex]);
   const previewHtml = settings.autoUpdatePreview
     ? resolvedSource.html
     : manualPreviewSnapshot?.html ?? resolvedSource.html;
@@ -405,16 +437,25 @@ export default function App() {
 
   const handleUpdatePreview = useCallback(() => {
     const nextSeed = Math.floor(Math.random() * 1_000_000) + 1;
+    const nextSeq =
+      spintaxOrder === 'sequence' && sequenceTotal > 1
+        ? (sequenceIndex + 1) % sequenceTotal
+        : sequenceIndex;
     setPreviewSeed(nextSeed);
+    if (spintaxOrder === 'sequence') {
+      setSequenceIndex(nextSeq);
+    }
     const baseHtml = isShowingProcessed && activeArticle.hasProcessedOutput
       ? activeArticle.processedHtml
       : activeArticle.originalHtml;
-    const replaced = resolveHtmlForArticle(baseHtml, activeArticle, undefined, nextSeed);
+    const replaced = resolveHtmlForArticle(baseHtml, activeArticle, undefined, nextSeed, nextSeq);
     const rawTitle = activeArticle.title || activeArticle.defaultTitle || '';
     const nextTitle =
       spinMode === 'none'
         ? rawTitle
-        : spinSpintaxHtmlSafe(rawTitle, createSeededRng(nextSeed + 997 + bulkLinks.batchIndex * 31));
+        : spintaxOrder === 'sequence'
+          ? spinSpintaxInSequence(rawTitle, nextSeq + bulkLinks.batchIndex)
+          : spinSpintaxHtmlSafe(rawTitle, createSeededRng(nextSeed + 997 + bulkLinks.batchIndex * 31));
     setManualPreviewSnapshot({
       title: nextTitle,
       html: replaced.html,
@@ -423,13 +464,26 @@ export default function App() {
     setPreviewRefreshKey((k) => k + 1);
     showBanner(
       'success',
-      replaced.bulkAssignedCount > 0
-        ? `Preview updated (${replaced.bulkAssignedCount} bulk URL${replaced.bulkAssignedCount === 1 ? '' : 's'} placed in article).`
-        : replaced.replacedCount > 0
-          ? `Preview updated (${replaced.replacedCount} shortcode${replaced.replacedCount === 1 ? '' : 's'} resolved into HTML links).`
-          : 'Preview updated with fresh spintax output.'
+      spintaxOrder === 'sequence' && sequenceTotal > 1
+        ? `Preview updated to sequence ${nextSeq + 1}/${sequenceTotal}.`
+        : replaced.bulkAssignedCount > 0
+          ? `Preview updated (${replaced.bulkAssignedCount} bulk URL${replaced.bulkAssignedCount === 1 ? '' : 's'} placed in article).`
+          : replaced.replacedCount > 0
+            ? `Preview updated (${replaced.replacedCount} shortcode${replaced.replacedCount === 1 ? '' : 's'} resolved into HTML links).`
+            : 'Preview updated with fresh spintax output.'
     );
-  }, [activeArticle, bulkLinks.batchIndex, isShowingProcessed, resolveHtmlForArticle, showBanner, spinMode]);
+  }, [activeArticle, bulkLinks.batchIndex, isShowingProcessed, resolveHtmlForArticle, sequenceIndex, sequenceTotal, showBanner, spinMode, spintaxOrder]);
+
+  const handleStepSequence = useCallback(
+    (delta: number) => {
+      if (sequenceTotal <= 1) return;
+      setSequenceIndex((prev) => (prev + delta + sequenceTotal) % sequenceTotal);
+      setIsShowingProcessed(false);
+      setManualPreviewSnapshot(null);
+      setPreviewRefreshKey((k) => k + 1);
+    },
+    [sequenceTotal]
+  );
 
   const handleShufflePlacement = useCallback(() => {
     const nextSeed = Math.floor(Math.random() * 1_000_000) + 1;
@@ -568,6 +622,7 @@ export default function App() {
           hasProcessedOutput: false,
         }));
         setIsShowingProcessed(false);
+        setSequenceIndex(0);
         setManualPreviewSnapshot(null);
         setConfirmState(null);
         showBanner('info', 'Article content cleared. Use Version History to recover if needed.');
@@ -583,6 +638,7 @@ export default function App() {
       title: prev.defaultTitle || prev.title,
     }));
     setIsShowingProcessed(false);
+    setSequenceIndex(0);
     setManualPreviewSnapshot(null);
     setPreviewRefreshKey((k) => k + 1);
     showBanner('info', 'Restored original article HTML and preview.');
@@ -607,6 +663,28 @@ export default function App() {
     if (spinMode === 'spin' || spinMode === 'spin-both') {
       const spinBody = spinMode === 'spin-both';
       if (hasAnySpintax) {
+        if (spintaxOrder === 'sequence') {
+          const nextSeq = sequenceTotal > 1 ? (sequenceIndex + 1) % sequenceTotal : 0;
+          setSequenceIndex(nextSeq);
+          const spunHtml = spinBody
+            ? spinSpintaxInSequence(activeArticle.originalHtml, nextSeq)
+            : activeArticle.originalHtml;
+          appendSnapshot('Before sequential spintax spin');
+          updateActiveArticle((prev) => ({
+            ...prev,
+            processedHtml: spunHtml,
+            hasProcessedOutput: true,
+          }));
+          setIsShowingProcessed(true);
+          setManualPreviewSnapshot(null);
+          setPreviewRefreshKey((k) => k + 1);
+          showBanner(
+            'success',
+            `Spun sequence ${nextSeq + 1}/${sequenceTotal} (${spinBody ? 'Title & Article Body' : 'Title'}). Original HTML is preserved under Original tab.`
+          );
+          return;
+        }
+
         const nextSeed = Math.floor(Math.random() * 1_000_000) + 1;
         setPreviewSeed(nextSeed);
         const spunTitle = spinSpintaxHtmlSafe(activeArticle.title, createSeededRng(nextSeed + 997));
@@ -664,7 +742,8 @@ export default function App() {
       const generated = generateSpintaxVariations(
         activeArticle.title,
         activeArticle.originalHtml,
-        variationCount
+        variationCount,
+        spintaxOrder
       );
       const now = new Date().toISOString();
       const variations: SpinVariation[] = generated.map((g, i) => ({
@@ -678,7 +757,10 @@ export default function App() {
       updateActiveArticle((prev) => ({ ...prev, variations }));
       setBottomTab('spintax');
       setBottomOpen(true);
-      showBanner('success', `Generated ${variations.length} spintax variation(s).`);
+      showBanner(
+        'success',
+        `Generated ${variations.length} spintax variation(s) ${spintaxOrder === 'sequence' ? 'in sequence' : 'randomly'}.`
+      );
       return;
     }
 
@@ -709,13 +791,14 @@ export default function App() {
     }));
     updateActiveArticle((prev) => ({ ...prev, variations }));
     showBanner('success', `Generated ${variations.length} AI variation(s).`);
-  }, [activeArticle.originalHtml, activeArticle.title, appendSnapshot, showBanner, spinMode, updateActiveArticle, variationCount]);
+  }, [activeArticle.originalHtml, activeArticle.title, appendSnapshot, sequenceIndex, sequenceTotal, showBanner, spinMode, spintaxOrder, updateActiveArticle, variationCount]);
 
   const handleGenerateSpintaxVariations = useCallback(() => {
     const generated = generateSpintaxVariations(
       activeArticle.title,
       activeArticle.originalHtml,
-      variationCount
+      variationCount,
+      spintaxOrder
     );
     const now = new Date().toISOString();
     const variations: SpinVariation[] = generated.map((g, i) => ({
@@ -727,8 +810,11 @@ export default function App() {
       createdAt: now,
     }));
     updateActiveArticle((prev) => ({ ...prev, variations }));
-    showBanner('success', `Generated ${variations.length} variation(s) from spintax (HTML preserved).`);
-  }, [activeArticle.originalHtml, activeArticle.title, showBanner, updateActiveArticle, variationCount]);
+    showBanner(
+      'success',
+      `Generated ${variations.length} variation(s) ${spintaxOrder === 'sequence' ? 'in sequence' : 'randomly'} (HTML preserved).`
+    );
+  }, [activeArticle.originalHtml, activeArticle.title, showBanner, spintaxOrder, updateActiveArticle, variationCount]);
 
   const handleGenerateAiVariations = useCallback(async () => {
     setIsSpinning(true);
@@ -775,11 +861,14 @@ export default function App() {
 
   const handleApplyVariation = useCallback(
     (variation: SpinVariation) => {
+      if (variation.source === 'spintax') {
+        setSequenceIndex(Math.max(variation.index - 1, 0));
+      }
       updateActiveArticle((prev) => ({
         ...prev,
-        title: variation.title,
         processedHtml: variation.html,
         hasProcessedOutput: true,
+        title: variation.source === 'ai' ? variation.title : prev.title,
       }));
       setIsShowingProcessed(true);
       setPreviewRefreshKey((k) => k + 1);
@@ -866,7 +955,7 @@ export default function App() {
 
   // Handlers: Multi-Article Management
   const handleAddArticle = useCallback(() => {
-    const fresh = createNewArticle(articles.length + 1, false);
+    const fresh = createNewArticle(articles.length + 1);
     setArticles((prev) => [...prev, fresh]);
     setActiveArticleId(fresh.id);
     setIsShowingProcessed(false);
@@ -907,7 +996,7 @@ export default function App() {
           setArticles((prev) => {
             const remaining = prev.filter((a) => a.id !== id);
             if (remaining.length === 0) {
-              const replacement = createNewArticle(1, false);
+              const replacement = createNewArticle(1);
               setActiveArticleId(replacement.id);
               return [replacement];
             }
@@ -954,7 +1043,7 @@ export default function App() {
       const importedTitle = titleMatch ? titleMatch[1].trim() : filename.replace(/\.(html?|txt)$/i, '');
       const importedBody = bodyMatch ? bodyMatch[1].trim() : content;
 
-      const fresh = createNewArticle(articles.length + 1, false);
+      const fresh = createNewArticle(articles.length + 1);
       fresh.name = filename.replace(/\.(html?|txt)$/i, '');
       fresh.title = importedTitle;
       fresh.defaultTitle = importedTitle;
@@ -1211,6 +1300,27 @@ export default function App() {
                   <option value="none">Don&apos;t Spin</option>
                 </select>
               </label>
+
+              {spinMode !== 'none' && (
+                <label className="flex flex-col gap-1">
+                  <span className="sr-only">Spintax Order</span>
+                  <select
+                    value={spintaxOrder}
+                    onChange={(e) => {
+                      const next = e.target.value as SpintaxOrder;
+                      setSpintaxOrder(next);
+                      setSequenceIndex(0);
+                      setIsShowingProcessed(false);
+                      setManualPreviewSnapshot(null);
+                      setPreviewRefreshKey((k) => k + 1);
+                    }}
+                    className="px-3 py-2.5 rounded-lg bg-[#0e1526] border border-[#2d3d56] focus:border-[#3b82f6] focus:outline-none text-xs text-slate-100"
+                  >
+                    <option value="sequence">In Sequence</option>
+                    <option value="random">Random</option>
+                  </select>
+                </label>
+              )}
             </div>
           </div>
 
@@ -1368,6 +1478,11 @@ export default function App() {
                 batchIndex: (bulkBatch.currentBatch + 1) % bulkBatch.totalBatches,
               })
             }
+            spintaxOrder={spintaxOrder}
+            sequenceIndex={sequenceIndex}
+            sequenceTotal={sequenceTotal}
+            onPrevSequence={() => handleStepSequence(-1)}
+            onNextSequence={() => handleStepSequence(1)}
             onCopySource={(sourceCode) => void handleCopyText(sourceCode, 'Preview source code')}
             onCopySlug={(slugText) => void handleCopyText(slugText, 'H1 slug')}
           />
@@ -1462,6 +1577,11 @@ export default function App() {
                   originalHtml={activeArticle.originalHtml}
                   variations={activeArticle.variations}
                   variationCount={variationCount}
+                  spintaxOrder={spintaxOrder}
+                  onSpintaxOrderChange={(order) => {
+                    setSpintaxOrder(order);
+                    setSequenceIndex(0);
+                  }}
                   onVariationCountChange={setVariationCount}
                   onGenerateSpintaxVariations={handleGenerateSpintaxVariations}
                   onGenerateAiVariations={() => void handleGenerateAiVariations()}

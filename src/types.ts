@@ -16,6 +16,7 @@ export type TargetBehavior = '_self' | '_blank';
 export type LinkType = 'contextual' | 'branded' | 'generic' | 'naked' | 'media';
 export type PreviewViewport = 'desktop' | 'tablet' | 'mobile' | 'full';
 export type SpinMode = 'none' | 'spin' | 'spin-both' | 'variations';
+export type SpintaxOrder = 'sequence' | 'random';
 export type AnchorPlacementMode = 'random' | 'bottom';
 
 export interface TargetUrlEntry {

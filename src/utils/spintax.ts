@@ -4,11 +4,14 @@
  * (and outside <script>/<style> blocks) so markup and attributes are never modified.
  */
 
+import type { SpintaxOrder } from '../types';
+
 export interface SpintaxAnalysis {
   groupCount: number;
   hasSpintax: boolean;
   estimatedVariations: number;
   unbalancedLines: number[];
+  maxOptions: number;
 }
 
 function splitHtmlAndText(input: string): Array<{ type: 'tag' | 'text'; value: string }> {
@@ -72,7 +75,66 @@ function spinTextSegment(text: string, rng: () => number): string {
   return current;
 }
 
-export function spinSpintaxHtmlSafe(input: string, rng: () => number = Math.random): string {
+function splitTopLevelOptions(body: string): string[] {
+  const options: string[] = [];
+  let depth = 0;
+  let start = 0;
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) depth -= 1;
+    } else if (ch === '|' && depth === 0) {
+      options.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  options.push(body.slice(start));
+  return options;
+}
+
+function spinTextSegmentInSequence(text: string, sequenceIndex: number): string {
+  const safeIndex = Math.max(Math.floor(sequenceIndex) || 0, 0);
+  let output = '';
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] === '{') {
+      let depth = 1;
+      let j = i + 1;
+      while (j < text.length && depth > 0) {
+        if (text[j] === '{') depth += 1;
+        else if (text[j] === '}') depth -= 1;
+        j += 1;
+      }
+
+      if (depth === 0) {
+        const inner = text.slice(i + 1, j - 1);
+        const options = splitTopLevelOptions(inner);
+        if (options.length > 1) {
+          const pickedIdx = safeIndex % options.length;
+          const nestedIndex = Math.floor(safeIndex / options.length);
+          output += spinTextSegmentInSequence(options[pickedIdx] ?? '', nestedIndex);
+          i = j;
+          continue;
+        }
+        // Not a multi-option group; preserve braces while checking inside
+        output += `{${spinTextSegmentInSequence(inner, safeIndex)}}`;
+        i = j;
+        continue;
+      }
+    }
+
+    output += text[i];
+    i += 1;
+  }
+
+  return output;
+}
+
+function mapHtmlSafeText(input: string, transform: (text: string) => string): string {
   if (!input) return '';
   const segments = splitHtmlAndText(input);
   let insideRaw = false;
@@ -94,14 +156,90 @@ export function spinSpintaxHtmlSafe(input: string, rng: () => number = Math.rand
       if (insideRaw) {
         return seg.value;
       }
-      return spinTextSegment(seg.value, rng);
+      return transform(seg.value);
     })
     .join('');
 }
 
+export function spinSpintaxHtmlSafe(input: string, rng: () => number = Math.random): string {
+  return mapHtmlSafeText(input, (text) => spinTextSegment(text, rng));
+}
+
+export function spinSpintaxInSequence(input: string, sequenceIndex: number): string {
+  return mapHtmlSafeText(input, (text) => spinTextSegmentInSequence(text, sequenceIndex));
+}
+
+function getMaxOptionsInText(text: string): number {
+  let max = 1;
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] === '{') {
+      let depth = 1;
+      let j = i + 1;
+      while (j < text.length && depth > 0) {
+        if (text[j] === '{') depth += 1;
+        else if (text[j] === '}') depth -= 1;
+        j += 1;
+      }
+
+      if (depth === 0) {
+        const inner = text.slice(i + 1, j - 1);
+        const options = splitTopLevelOptions(inner);
+        if (options.length > 1) {
+          let nestedMax = 1;
+          for (const opt of options) {
+            nestedMax = Math.max(nestedMax, getMaxOptionsInText(opt));
+          }
+          max = Math.max(max, options.length * nestedMax);
+        } else {
+          max = Math.max(max, getMaxOptionsInText(inner));
+        }
+        i = j;
+        continue;
+      }
+    }
+    i += 1;
+  }
+
+  return max;
+}
+
+export function getMaxGroupOptionCount(input: string): number {
+  if (!input) return 1;
+  const segments = splitHtmlAndText(input);
+  let insideRaw = false;
+  let rawTagName = '';
+  let maxOptions = 1;
+
+  for (const seg of segments) {
+    if (seg.type === 'tag') {
+      if (!insideRaw && (isOpeningTagNamed(seg.value, 'script') || isOpeningTagNamed(seg.value, 'style'))) {
+        insideRaw = true;
+        rawTagName = isOpeningTagNamed(seg.value, 'script') ? 'script' : 'style';
+      } else if (insideRaw && isClosingTagNamed(seg.value, rawTagName)) {
+        insideRaw = false;
+        rawTagName = '';
+      }
+      continue;
+    }
+    if (!insideRaw) {
+      maxOptions = Math.max(maxOptions, getMaxOptionsInText(seg.value));
+    }
+  }
+
+  return maxOptions;
+}
+
 export function analyzeSpintax(input: string): SpintaxAnalysis {
   if (!input) {
-    return { groupCount: 0, hasSpintax: false, estimatedVariations: 1, unbalancedLines: [] };
+    return {
+      groupCount: 0,
+      hasSpintax: false,
+      estimatedVariations: 1,
+      unbalancedLines: [],
+      maxOptions: 1,
+    };
   }
 
   const segments = splitHtmlAndText(input);
@@ -181,15 +319,29 @@ export function analyzeSpintax(input: string): SpintaxAnalysis {
     hasSpintax: groupCount > 0,
     estimatedVariations: groupCount > 0 ? estimatedVariations : 1,
     unbalancedLines,
+    maxOptions: groupCount > 0 ? getMaxGroupOptionCount(input) : 1,
   };
 }
 
 export function generateSpintaxVariations(
   title: string,
   html: string,
-  count: number
+  count: number,
+  order: SpintaxOrder = 'sequence'
 ): Array<{ title: string; html: string }> {
   const safeCount = Math.min(Math.max(Math.floor(count) || 1, 1), 50);
+
+  if (order === 'sequence') {
+    const results: Array<{ title: string; html: string }> = [];
+    for (let i = 0; i < safeCount; i += 1) {
+      results.push({
+        title: spinSpintaxInSequence(title, i),
+        html: spinSpintaxInSequence(html, i),
+      });
+    }
+    return results;
+  }
+
   const results: Array<{ title: string; html: string }> = [];
   const seen = new Set<string>();
   const maxAttempts = safeCount * 8;

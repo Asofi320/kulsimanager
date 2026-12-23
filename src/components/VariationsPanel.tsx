@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Archive, Check, Copy, Download, Shuffle } from 'lucide-react';
-import type { SpinVariation } from '../types';
+import type { SpinVariation, SpintaxOrder } from '../types';
 import { analyzeSpintax } from '../utils/spintax';
 
 interface VariationsPanelProps {
@@ -8,6 +8,8 @@ interface VariationsPanelProps {
   originalHtml: string;
   variations: SpinVariation[];
   variationCount: number;
+  spintaxOrder: SpintaxOrder;
+  onSpintaxOrderChange: (order: SpintaxOrder) => void;
   onVariationCountChange: (count: number) => void;
   onGenerateSpintaxVariations: () => void;
   onGenerateAiVariations: () => void;
@@ -24,6 +26,8 @@ export const VariationsPanel: React.FC<VariationsPanelProps> = ({
   originalHtml,
   variations,
   variationCount,
+  spintaxOrder,
+  onSpintaxOrderChange,
   onVariationCountChange,
   onGenerateSpintaxVariations,
   onGenerateAiVariations,
@@ -59,13 +63,25 @@ export const VariationsPanel: React.FC<VariationsPanelProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-xs text-slate-400">
+            <span>Order:</span>
+            <select
+              value={spintaxOrder}
+              onChange={(e) => onSpintaxOrderChange(e.target.value as SpintaxOrder)}
+              className="px-2 py-1.5 rounded-lg bg-[#0e1526] border border-[#2d3d56] focus:border-[#3b82f6] focus:outline-none text-xs text-slate-100"
+            >
+              <option value="sequence">In Sequence</option>
+              <option value="random">Random</option>
+            </select>
+          </label>
+
+          <label className="flex items-center gap-1.5 text-xs text-slate-400">
             <span>Count:</span>
             <input
               type="number"
               min={1}
-              max={20}
+              max={50}
               value={variationCount}
-              onChange={(e) => onVariationCountChange(Math.min(Math.max(Number(e.target.value) || 1, 1), 20))}
+              onChange={(e) => onVariationCountChange(Math.min(Math.max(Number(e.target.value) || 1, 1), 50))}
               className="w-16 px-2 py-1.5 rounded-lg bg-[#0e1526] border border-[#2d3d56] focus:border-[#3b82f6] focus:outline-none text-xs text-slate-100 tabular-nums"
             />
           </label>
@@ -77,7 +93,11 @@ export const VariationsPanel: React.FC<VariationsPanelProps> = ({
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563eb] hover:bg-[#3b82f6] disabled:opacity-50 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
           >
             <Shuffle className="w-3.5 h-3.5" />
-            <span>Generate Spintax Variations</span>
+            <span>
+              {spintaxOrder === 'sequence'
+                ? 'Generate in Sequence'
+                : 'Generate Spintax Variations'}
+            </span>
           </button>
 
           <button
