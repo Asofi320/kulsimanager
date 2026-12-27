@@ -1,4 +1,11 @@
-import type { Article, BulkLinkSettings, ShortcodeConfig } from '../types';
+import type { Article, BulkLinkSettings, ShortcodeConfig, TargetLinkSettings } from '../types';
+
+export const DEFAULT_TARGET_LINK_SETTINGS: TargetLinkSettings = {
+  urlsPerArticle: 2,
+  batchIndex: 0,
+  keywordMatchMode: 'match-or-place',
+  defaultRel: 'dofollow',
+};
 
 export const DEFAULT_BULK_LINKS: BulkLinkSettings = {
   bulkUrlsText: '',

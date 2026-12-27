@@ -35,10 +35,12 @@ import type {
   ArticleVersion,
   BulkLinkSettings,
   PreviewViewport,
+  RelOption,
   ShortcodeKey,
   SpinMode,
   SpintaxOrder,
   SpinVariation,
+  TargetLinkSettings,
   TargetUrlEntry,
   TranslationResult,
 } from './types';
@@ -46,6 +48,7 @@ import {
   createNewArticle,
   DEFAULT_BULK_LINKS,
   DEFAULT_SHORTCODES,
+  DEFAULT_TARGET_LINK_SETTINGS,
   LANGUAGE_OPTIONS,
 } from './utils/defaults';
 import {
@@ -59,6 +62,7 @@ import {
 } from './utils/htmlProcessor';
 import {
   buildBulkTargetEntries,
+  buildTargetUrlBatch,
   findMissingEntriesByUrl,
   injectRemainingBulkLinks,
   parseBulkKeywords,
@@ -288,6 +292,21 @@ export default function App() {
     return Math.max(titleMax, bodyMax, 1);
   }, [activeArticle.title, activeArticle.defaultTitle, activeArticle.originalHtml]);
 
+  const targetLinkSettings = useMemo<TargetLinkSettings>(
+    () => activeArticle.targetLinkSettings ?? DEFAULT_TARGET_LINK_SETTINGS,
+    [activeArticle.targetLinkSettings]
+  );
+
+  const targetBatch = useMemo(
+    () =>
+      buildTargetUrlBatch(
+        activeArticle.targetUrls,
+        targetLinkSettings.urlsPerArticle,
+        targetLinkSettings.batchIndex
+      ),
+    [activeArticle.targetUrls, targetLinkSettings.urlsPerArticle, targetLinkSettings.batchIndex]
+  );
+
   const resolveHtmlForArticle = useCallback(
     (
       rawHtml: string,
@@ -297,6 +316,7 @@ export default function App() {
       seqOverride?: number
     ): { html: string; replacedCount: number; bulkAssignedCount: number; unresolvedTokens: Array<{ token: string; line: number }> } => {
       const bulkCfg = article.bulkLinks ?? DEFAULT_BULK_LINKS;
+      const targetCfg = article.targetLinkSettings ?? DEFAULT_TARGET_LINK_SETTINGS;
       const effectiveBatchIdx = batchIndexOverride !== undefined ? batchIndexOverride : bulkCfg.batchIndex;
       const effectiveSeed = (seedOverride !== undefined ? seedOverride : previewSeed) + effectiveBatchIdx * 7919;
       const effectiveSeq = (seqOverride !== undefined ? seqOverride : sequenceIndex) + effectiveBatchIdx;
@@ -313,9 +333,15 @@ export default function App() {
         : rawHtml;
 
       const batch = buildBulkTargetEntries(bulkCfg, effectiveBatchIdx);
-      const validTargets = article.targetUrls.filter((entry) => entry.url.trim().length > 0);
-      const activePool = batch.entries.length > 0 ? batch.entries : validTargets;
-      const replaced = replaceShortcodes(spunHtml, settings.shortcodeConfigs, activePool);
+      const usingBulk = batch.entries.length > 0;
+      const profileBatch = buildTargetUrlBatch(
+        article.targetUrls,
+        targetCfg.urlsPerArticle,
+        targetCfg.batchIndex
+      );
+      const activePool = usingBulk ? batch.entries : profileBatch.entries;
+      const relOnly = !usingBulk;
+      const replaced = replaceShortcodes(spunHtml, settings.shortcodeConfigs, activePool, { relOnly });
 
       const missingEntries = findMissingEntriesByUrl(replaced.html, activePool);
       if (bulkCfg.autoAppendIfMissing !== false && missingEntries.length > 0) {
@@ -325,6 +351,8 @@ export default function App() {
           0,
           {
             placementMode: bulkCfg.placementMode ?? 'random',
+            keywordMatchMode: usingBulk ? 'match-or-place' : targetCfg.keywordMatchMode,
+            relOnly,
             rng: anchorRng,
           }
         );
@@ -1462,22 +1490,44 @@ export default function App() {
             onRefresh={handleUpdatePreview}
             allowEmbedIframes={settings.allowEmbedIframes}
             replacedShortcodes={previewReplacedCount}
-            bulkAssignedCount={bulkBatch.entries.length}
-            bulkCurrentBatch={bulkBatch.currentBatch}
-            bulkTotalBatches={bulkBatch.totalBatches}
-            onPrevBulkBatch={() =>
-              handleBulkLinksChange({
-                ...bulkLinks,
-                batchIndex:
-                  (bulkBatch.currentBatch - 1 + bulkBatch.totalBatches) % bulkBatch.totalBatches,
-              })
-            }
-            onNextBulkBatch={() =>
-              handleBulkLinksChange({
-                ...bulkLinks,
-                batchIndex: (bulkBatch.currentBatch + 1) % bulkBatch.totalBatches,
-              })
-            }
+            bulkAssignedCount={bulkBatch.entries.length > 0 ? bulkBatch.entries.length : targetBatch.entries.length}
+            bulkCurrentBatch={bulkBatch.entries.length > 0 ? bulkBatch.currentBatch : targetBatch.currentBatch}
+            bulkTotalBatches={bulkBatch.entries.length > 0 ? bulkBatch.totalBatches : targetBatch.totalBatches}
+            onPrevBulkBatch={() => {
+              if (bulkBatch.entries.length > 0) {
+                handleBulkLinksChange({
+                  ...bulkLinks,
+                  batchIndex:
+                    (bulkBatch.currentBatch - 1 + bulkBatch.totalBatches) % bulkBatch.totalBatches,
+                });
+              } else {
+                updateActiveArticle((prev) => ({
+                  ...prev,
+                  targetLinkSettings: {
+                    ...(prev.targetLinkSettings ?? DEFAULT_TARGET_LINK_SETTINGS),
+                    batchIndex:
+                      (targetBatch.currentBatch - 1 + targetBatch.totalBatches) %
+                      targetBatch.totalBatches,
+                  },
+                }));
+              }
+            }}
+            onNextBulkBatch={() => {
+              if (bulkBatch.entries.length > 0) {
+                handleBulkLinksChange({
+                  ...bulkLinks,
+                  batchIndex: (bulkBatch.currentBatch + 1) % bulkBatch.totalBatches,
+                });
+              } else {
+                updateActiveArticle((prev) => ({
+                  ...prev,
+                  targetLinkSettings: {
+                    ...(prev.targetLinkSettings ?? DEFAULT_TARGET_LINK_SETTINGS),
+                    batchIndex: (targetBatch.currentBatch + 1) % targetBatch.totalBatches,
+                  },
+                }));
+              }
+            }}
             spintaxOrder={spintaxOrder}
             sequenceIndex={sequenceIndex}
             sequenceTotal={sequenceTotal}
@@ -1546,9 +1596,36 @@ export default function App() {
               {bottomTab === 'links' && (
                 <TargetUrlManager
                   entries={activeArticle.targetUrls}
+                  articleHtml={editorValue}
                   detectedLinks={detectedLinks}
                   siteBaseDomain={activeArticle.siteBaseDomain}
                   placementMode={bulkLinks.placementMode ?? 'random'}
+                  targetLinkSettings={targetLinkSettings}
+                  targetBatch={targetBatch}
+                  onTargetLinkSettingsChange={(patch) => {
+                    updateActiveArticle((prev) => ({
+                      ...prev,
+                      targetLinkSettings: {
+                        ...(prev.targetLinkSettings ?? DEFAULT_TARGET_LINK_SETTINGS),
+                        ...patch,
+                      },
+                    }));
+                    setManualPreviewSnapshot(null);
+                    setPreviewRefreshKey((k) => k + 1);
+                  }}
+                  onApplyRelToAll={(rel: RelOption) => {
+                    updateActiveArticle((prev) => ({
+                      ...prev,
+                      targetLinkSettings: {
+                        ...(prev.targetLinkSettings ?? DEFAULT_TARGET_LINK_SETTINGS),
+                        defaultRel: rel,
+                      },
+                      targetUrls: prev.targetUrls.map((u) => ({ ...u, rel })),
+                    }));
+                    setManualPreviewSnapshot(null);
+                    setPreviewRefreshKey((k) => k + 1);
+                    showBanner('success', `Applied rel="${rel}" to all target URL profiles.`);
+                  }}
                   onPlacementModeChange={(mode) =>
                     handleBulkLinksChange({ ...bulkLinks, placementMode: mode })
                   }
@@ -1556,9 +1633,10 @@ export default function App() {
                   onSiteBaseDomainChange={(domain) =>
                     updateActiveArticle((prev) => ({ ...prev, siteBaseDomain: domain }))
                   }
-                  onChange={(nextUrls: TargetUrlEntry[]) =>
-                    updateActiveArticle((prev) => ({ ...prev, targetUrls: nextUrls }))
-                  }
+                  onChange={(nextUrls: TargetUrlEntry[]) => {
+                    updateActiveArticle((prev) => ({ ...prev, targetUrls: nextUrls }));
+                    setManualPreviewSnapshot(null);
+                  }}
                   onJumpToLine={handleJumpToLine}
                 />
               )}

@@ -18,6 +18,14 @@ export type PreviewViewport = 'desktop' | 'tablet' | 'mobile' | 'full';
 export type SpinMode = 'none' | 'spin' | 'spin-both' | 'variations';
 export type SpintaxOrder = 'sequence' | 'random';
 export type AnchorPlacementMode = 'random' | 'bottom';
+export type KeywordMatchMode = 'match-or-place' | 'strict-match' | 'always-place';
+
+export interface TargetLinkSettings {
+  urlsPerArticle: number;
+  batchIndex: number;
+  keywordMatchMode: KeywordMatchMode;
+  defaultRel: RelOption;
+}
 
 export interface TargetUrlEntry {
   id: string;
@@ -91,6 +99,7 @@ export interface Article {
   processedHtml: string;
   hasProcessedOutput: boolean;
   targetUrls: TargetUrlEntry[];
+  targetLinkSettings?: TargetLinkSettings;
   bulkLinks?: BulkLinkSettings;
   versions: ArticleVersion[];
   variations: SpinVariation[];

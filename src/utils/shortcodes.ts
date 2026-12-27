@@ -1,4 +1,4 @@
-import type { ShortcodeConfig, ShortcodeKey, TargetUrlEntry } from '../types';
+import type { KeywordMatchMode, ShortcodeConfig, ShortcodeKey, TargetUrlEntry } from '../types';
 
 export function normalizeSafeUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -48,25 +48,34 @@ function extractDomain(rawUrl: string): string {
   }
 }
 
-function buildRelAttr(rel: TargetUrlEntry['rel'], target: TargetUrlEntry['target']): string {
+function buildRelAttr(
+  rel: TargetUrlEntry['rel'],
+  target: TargetUrlEntry['target'],
+  relOnly = false
+): string {
   const parts: string[] = [];
   if (rel && rel !== 'dofollow') {
     parts.push(rel);
   }
-  if (target === '_blank') {
+  if (!relOnly && target === '_blank') {
     parts.push('noopener', 'noreferrer');
   }
   return parts.length > 0 ? ` rel="${parts.join(' ')}"` : '';
 }
 
-function buildAnchorTag(url: string, text: string, entry: TargetUrlEntry): string {
+function buildAnchorTag(
+  url: string,
+  text: string,
+  entry: TargetUrlEntry,
+  relOnly = false
+): string {
   const normalized = normalizeSafeUrl(url);
   if (!normalized) {
     return escapeHtmlText(text || url);
   }
   const safeHref = escapeHtmlAttr(normalized);
-  const targetAttr = entry.target === '_blank' ? ' target="_blank"' : '';
-  const relAttr = buildRelAttr(entry.rel, entry.target);
+  const targetAttr = !relOnly && entry.target === '_blank' ? ' target="_blank"' : '';
+  const relAttr = buildRelAttr(entry.rel, entry.target, relOnly);
   return `<a href="${safeHref}"${targetAttr}${relAttr}>${escapeHtmlText(text || normalized)}</a>`;
 }
 
@@ -105,7 +114,8 @@ function toEmbedUrl(rawUrl: string): string | null {
 function renderShortcode(
   key: ShortcodeKey,
   entry: TargetUrlEntry,
-  keywordIndex: number
+  keywordIndex: number,
+  relOnly = false
 ): string {
   const url = entry.url.trim();
   const domain = extractDomain(url);
@@ -116,25 +126,25 @@ function renderShortcode(
 
   switch (key) {
     case 'primary':
-      return buildAnchorTag(url, entry.primaryAnchor || domain, entry);
+      return buildAnchorTag(url, entry.primaryAnchor || domain, entry, relOnly);
     case 'generic':
-      return buildAnchorTag(url, entry.genericAnchor || 'click here', entry);
+      return buildAnchorTag(url, entry.genericAnchor || 'click here', entry, relOnly);
     case 'branded':
-      return buildAnchorTag(url, entry.brandedAnchor || domain, entry);
+      return buildAnchorTag(url, entry.brandedAnchor || domain, entry, relOnly);
     case 'partial':
-      return buildAnchorTag(url, entry.partialAnchor || entry.primaryAnchor || domain, entry);
+      return buildAnchorTag(url, entry.partialAnchor || entry.primaryAnchor || domain, entry, relOnly);
     case 'plain_url':
-      return buildAnchorTag(url, entry.plainUrl || url, entry);
+      return buildAnchorTag(url, entry.plainUrl || url, entry, relOnly);
     case 'text_url':
       return escapeHtmlText(entry.plainUrl || url);
     case 'domain':
-      return buildAnchorTag(url, domain, entry);
+      return buildAnchorTag(url, domain, entry, relOnly);
     case 'any_keyword': {
       const picked =
         keywords.length > 0
           ? keywords[keywordIndex % keywords.length]
           : entry.primaryAnchor || entry.partialAnchor || domain;
-      return buildAnchorTag(url, picked, entry);
+      return buildAnchorTag(url, picked, entry, relOnly);
     }
     case 'image': {
       const imgUrl = (entry.mediaUrl || '').trim();
@@ -144,8 +154,8 @@ function renderShortcode(
       const alt = escapeHtmlAttr(entry.primaryAnchor || entry.brandedAnchor || domain);
       const imgTag = `<img src="${escapeHtmlAttr(imgUrl)}" alt="${alt}" loading="lazy" />`;
       if (isSafeHttpUrl(url)) {
-        const targetAttr = entry.target === '_blank' ? ' target="_blank"' : '';
-        const relAttr = buildRelAttr(entry.rel, entry.target);
+        const targetAttr = !relOnly && entry.target === '_blank' ? ' target="_blank"' : '';
+        const relAttr = buildRelAttr(entry.rel, entry.target, relOnly);
         return `<a href="${escapeHtmlAttr(url)}"${targetAttr}${relAttr}>${imgTag}</a>`;
       }
       return imgTag;
@@ -186,8 +196,10 @@ function escapeRegExp(str: string): string {
 export function replaceShortcodes(
   html: string,
   shortcodeConfigs: ShortcodeConfig[],
-  targetUrls: TargetUrlEntry[]
+  targetUrls: TargetUrlEntry[],
+  options?: { relOnly?: boolean }
 ): ShortcodeReplacementResult {
+  const relOnly = Boolean(options?.relOnly);
   if (!html) {
     return { html: '', replacedCount: 0, unresolvedTokens: [] };
   }
@@ -250,7 +262,7 @@ export function replaceShortcodes(
         const entry = validEntries[urlCursor % validEntries.length];
         urlCursor += 1;
         replacedCount += 1;
-        const output = renderShortcode(key, entry, keywordCursor);
+        const output = renderShortcode(key, entry, keywordCursor, relOnly);
         if (key === 'any_keyword') keywordCursor += 1;
         return output;
       });
@@ -425,6 +437,126 @@ export function buildBulkTargetEntries(
   };
 }
 
+export interface TargetUrlBatchResult {
+  entries: TargetUrlEntry[];
+  activeIds: Set<string>;
+  totalValid: number;
+  totalBatches: number;
+  currentBatch: number;
+  rangeStart: number;
+  rangeEnd: number;
+}
+
+export function buildTargetUrlBatch(
+  entries: TargetUrlEntry[],
+  urlsPerArticle: number,
+  batchIndex = 0
+): TargetUrlBatchResult {
+  const valid = entries.filter((e) => normalizeSafeUrl(e.url) !== null);
+  const perArticle = Math.min(Math.max(Math.floor(urlsPerArticle) || 1, 1), 20);
+
+  if (valid.length === 0) {
+    return {
+      entries: [],
+      activeIds: new Set(),
+      totalValid: 0,
+      totalBatches: 0,
+      currentBatch: 0,
+      rangeStart: 0,
+      rangeEnd: 0,
+    };
+  }
+
+  const totalBatches = Math.max(1, Math.ceil(valid.length / perArticle));
+  const safeBatch = ((batchIndex % totalBatches) + totalBatches) % totalBatches;
+  const start = safeBatch * perArticle;
+  const sliceCount = Math.min(perArticle, valid.length);
+  const picked: TargetUrlEntry[] = [];
+  const activeIds = new Set<string>();
+
+  for (let i = 0; i < sliceCount; i += 1) {
+    const entry = valid[(start + i) % valid.length];
+    picked.push(entry);
+    activeIds.add(entry.id);
+  }
+
+  return {
+    entries: picked,
+    activeIds,
+    totalValid: valid.length,
+    totalBatches,
+    currentBatch: safeBatch,
+    rangeStart: start + 1,
+    rangeEnd: Math.min(start + sliceCount, valid.length),
+  };
+}
+
+export function getEntryMatchCandidates(entry: TargetUrlEntry): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean || clean.length < 2) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+
+  push(entry.primaryAnchor);
+  push(entry.partialAnchor);
+  push(entry.brandedAnchor);
+  entry.additionalKeywords.split(',').forEach(push);
+  push(entry.genericAnchor);
+  return out;
+}
+
+export function findKeywordMatchesInHtml(
+  html: string,
+  entries: TargetUrlEntry[]
+): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!html.trim() || entries.length === 0) return result;
+
+  // Extract plain text chunks outside HTML tags and outside existing <a>...</a> elements
+  const segments = html.split(/(<!--[\s\S]*?-->|<\/?[a-zA-Z][^"'>]*(?:"[^"]*"[^"'>]*|'[^']*'[^"'>]*)*>)/g);
+  let anchorDepth = 0;
+  let rawDepth = 0;
+  const textParts: string[] = [];
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const isTag = i % 2 === 1;
+    if (isTag) {
+      if (/^<(script|style)(?:\s|>)/i.test(seg)) rawDepth += 1;
+      else if (/^<\/(script|style)\s*>/i.test(seg)) rawDepth = Math.max(0, rawDepth - 1);
+      else if (/^<a(?:\s|>)/i.test(seg)) anchorDepth += 1;
+      else if (/^<\/a\s*>/i.test(seg)) anchorDepth = Math.max(0, anchorDepth - 1);
+      continue;
+    }
+    if (anchorDepth === 0 && rawDepth === 0 && seg.trim()) {
+      textParts.push(seg);
+    }
+  }
+
+  const searchable = textParts.join(' ');
+  if (!searchable) return result;
+
+  for (const entry of entries) {
+    const candidates = getEntryMatchCandidates(entry);
+    for (const kw of candidates) {
+      const re = new RegExp(`\\b${escapeRegex(kw)}\\b`, 'i');
+      const m = searchable.match(re);
+      if (m) {
+        result.set(entry.id, m[0]);
+        break;
+      }
+    }
+  }
+
+  return result;
+}
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -577,6 +709,8 @@ export function injectRemainingBulkLinks(
   alreadyUsedCount: number,
   options?: {
     placementMode?: 'random' | 'bottom';
+    keywordMatchMode?: KeywordMatchMode;
+    relOnly?: boolean;
     rng?: () => number;
   }
 ): { html: string; appendedCount: number } {
@@ -586,11 +720,13 @@ export function injectRemainingBulkLinks(
   }
 
   const mode = options?.placementMode ?? 'random';
+  const matchMode: KeywordMatchMode = options?.keywordMatchMode ?? 'match-or-place';
+  const relOnly = Boolean(options?.relOnly);
   const rng = options?.rng ?? Math.random;
 
-  if (mode === 'bottom') {
+  if (mode === 'bottom' && matchMode === 'always-place') {
     const linksHtml = remaining
-      .map((entry) => buildAnchorTag(entry.url, pickEntryAnchor(entry), entry))
+      .map((entry) => buildAnchorTag(entry.url, pickEntryAnchor(entry), entry, relOnly))
       .join(', ');
     const block = `\n<p class="apl-bulk-links">Related resources: ${linksHtml}.</p>`;
     return {
@@ -599,7 +735,7 @@ export function injectRemainingBulkLinks(
     };
   }
 
-  // Parse <p ...>...</p> blocks so we can scatter anchors randomly inside real paragraphs
+  // Parse <p ...>...</p> blocks so we can match keywords & scatter anchors inside real paragraphs
   const pRegex = /(<p\b[^>]*>)([\s\S]*?)(<\/p>)/gi;
   const paragraphs: Array<{ start: number; end: number; open: string; inner: string; close: string }> = [];
   let match: RegExpExecArray | null;
@@ -618,63 +754,112 @@ export function injectRemainingBulkLinks(
   }
 
   if (paragraphs.length === 0) {
-    // Plain-text fallback: split on blank lines and place anchors inside random lines
+    // Plain-text fallback: split on blank lines and try keyword match / placement
     const blocks = html.split(/(\r?\n\s*\r?\n)/);
     const textIndices = blocks
       .map((b, idx) => ({ idx, valid: idx % 2 === 0 && b.trim().length >= 8 && !/^\s*<h[1-6]/i.test(b) }))
       .filter((x) => x.valid)
       .map((x) => x.idx);
 
-    if (textIndices.length === 0) {
-      const linksHtml = remaining
-        .map((entry) => buildAnchorTag(entry.url, pickEntryAnchor(entry), entry))
-        .join(', ');
-      return {
-        html: `${html}\n<p class="apl-bulk-links">Related resources: ${linksHtml}.</p>`,
-        appendedCount: remaining.length,
-      };
-    }
-
+    let placedCount = 0;
+    const unmatched: TargetUrlEntry[] = [];
     const usedIndices = new Set<number>();
+
     for (const entry of remaining) {
       const anchorText = pickEntryAnchor(entry);
-      const anchorTag = buildAnchorTag(entry.url, anchorText, entry);
+      const anchorTag = buildAnchorTag(entry.url, anchorText, entry, relOnly);
+
+      // Try keyword matching first unless always-place
+      let wrapped = false;
+      if (matchMode !== 'always-place' && textIndices.length > 0) {
+        const candidates = getEntryMatchCandidates(entry);
+        for (const kw of candidates) {
+          for (const tIdx of textIndices) {
+            const nextBlock = tryWrapExistingKeywordInParagraph(blocks[tIdx], kw, anchorTag);
+            if (nextBlock !== null) {
+              blocks[tIdx] = nextBlock;
+              usedIndices.add(tIdx);
+              wrapped = true;
+              placedCount += 1;
+              break;
+            }
+          }
+          if (wrapped) break;
+        }
+      }
+      if (wrapped) continue;
+
+      if (matchMode === 'strict-match') continue;
+
+      if (mode === 'bottom' || textIndices.length === 0) {
+        unmatched.push(entry);
+        continue;
+      }
+
       const unused = textIndices.filter((idx) => !usedIndices.has(idx));
       const pool = unused.length > 0 ? unused : textIndices;
       const pickedIdx = pool[Math.floor(rng() * pool.length)];
       usedIndices.add(pickedIdx);
       blocks[pickedIdx] = insertAnchorRandomlyInParagraph(blocks[pickedIdx], anchorTag, rng);
+      placedCount += 1;
     }
+
+    let finalHtml = blocks.join('');
+    if (unmatched.length > 0) {
+      const linksHtml = unmatched
+        .map((entry) => buildAnchorTag(entry.url, pickEntryAnchor(entry), entry, relOnly))
+        .join(', ');
+      finalHtml += `\n<p class="apl-bulk-links">Related resources: ${linksHtml}.</p>`;
+      placedCount += unmatched.length;
+    }
+
     return {
-      html: blocks.join(''),
-      appendedCount: remaining.length,
+      html: finalHtml,
+      appendedCount: placedCount,
     };
   }
 
   // Track which paragraphs already received an injected anchor so links spread randomly across the article
   const updatedInners = paragraphs.map((p) => p.inner);
   const usedParaIndices = new Set<number>();
+  const unmatchedForBottom: TargetUrlEntry[] = [];
+  let placedCount = 0;
 
   for (const entry of remaining) {
     const anchorText = pickEntryAnchor(entry);
-    const anchorTag = buildAnchorTag(entry.url, anchorText, entry);
+    const anchorTag = buildAnchorTag(entry.url, anchorText, entry, relOnly);
 
-    // 1. First try wrapping an existing natural keyword mention inside an unused paragraph
+    // 1. Try matching any of this entry's keywords/anchors inside an unused/any paragraph
     let wrapped = false;
-    const candidateOrder = paragraphs
-      .map((_, i) => i)
-      .sort(() => rng() - 0.5);
+    if (matchMode !== 'always-place') {
+      const candidates = getEntryMatchCandidates(entry);
+      const candidateOrder = paragraphs
+        .map((_, i) => i)
+        .sort(() => rng() - 0.5);
 
-    for (const pIdx of candidateOrder) {
-      const nextInner = tryWrapExistingKeywordInParagraph(updatedInners[pIdx], anchorText, anchorTag);
-      if (nextInner !== null) {
-        updatedInners[pIdx] = nextInner;
-        usedParaIndices.add(pIdx);
-        wrapped = true;
-        break;
+      for (const kw of candidates) {
+        for (const pIdx of candidateOrder) {
+          const nextInner = tryWrapExistingKeywordInParagraph(updatedInners[pIdx], kw, anchorTag);
+          if (nextInner !== null) {
+            updatedInners[pIdx] = nextInner;
+            usedParaIndices.add(pIdx);
+            wrapped = true;
+            placedCount += 1;
+            break;
+          }
+        }
+        if (wrapped) break;
       }
     }
     if (wrapped) continue;
+
+    // In strict keyword match mode, never force-insert unmatched URLs
+    if (matchMode === 'strict-match') continue;
+
+    if (mode === 'bottom') {
+      unmatchedForBottom.push(entry);
+      continue;
+    }
 
     // 2. Otherwise pick a random unused paragraph (or any paragraph if more links than paragraphs)
     const unused = paragraphs.map((_, i) => i).filter((i) => !usedParaIndices.has(i));
@@ -682,6 +867,7 @@ export function injectRemainingBulkLinks(
     const pickedParaIdx = pool[Math.floor(rng() * pool.length)];
     usedParaIndices.add(pickedParaIdx);
     updatedInners[pickedParaIdx] = insertAnchorRandomlyInParagraph(updatedInners[pickedParaIdx], anchorTag, rng);
+    placedCount += 1;
   }
 
   // Reconstruct HTML cleanly preserving everything outside <p>...</p>
@@ -695,9 +881,17 @@ export function injectRemainingBulkLinks(
   }
   result += html.slice(cursor);
 
+  if (unmatchedForBottom.length > 0) {
+    const linksHtml = unmatchedForBottom
+      .map((entry) => buildAnchorTag(entry.url, pickEntryAnchor(entry), entry, relOnly))
+      .join(', ');
+    result += `\n<p class="apl-bulk-links">Related resources: ${linksHtml}.</p>`;
+    placedCount += unmatchedForBottom.length;
+  }
+
   return {
     html: result,
-    appendedCount: remaining.length,
+    appendedCount: placedCount,
   };
 }
 
