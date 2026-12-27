@@ -7,7 +7,7 @@ import type {
   ValidationIssue,
 } from '../types';
 import { findShortcodeMatches, isSafeHttpUrl } from './shortcodes';
-import { analyzeSpintax } from './spintax';
+import { analyzeSpintax, spinSpintaxInSequence } from './spintax';
 
 const VOID_TAGS = new Set([
   'area',
@@ -436,17 +436,21 @@ export function validateArticleHtml(
   const issues: ValidationIssue[] = [];
   if (!html.trim()) return issues;
 
-  // 1. Tag balance check (comments and void elements ignored)
+  // 1. Tag balance check (comments and void elements ignored).
+  // When spintax wraps HTML tags (e.g. {<h1>A</h1>|<h1>B</h1>}), validate the resolved branch
+  // so alternate markup branches never trigger false duplicate/mismatched tag errors.
+  const spintax = analyzeSpintax(html);
+  const tagCheckHtml = spintax.hasSpintax ? spinSpintaxInSequence(html, 0) : html;
   const tagStack: Array<{ name: string; line: number; raw: string }> = [];
   const tokenRegex = /<!--[\s\S]*?-->|<\/?([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^"'>]*(?:"[^"]*"[^"'>]*|'[^']*'[^"'>]*)*)?\s*\/?>/g;
   let match: RegExpExecArray | null;
 
-  while ((match = tokenRegex.exec(html)) !== null) {
+  while ((match = tokenRegex.exec(tagCheckHtml)) !== null) {
     const raw = match[0];
     if (raw.startsWith('<!--')) continue;
     const tagName = (match[1] || '').toLowerCase();
     if (!tagName || VOID_TAGS.has(tagName)) continue;
-    const line = getLineNumberFromOffset(html, match.index);
+    const line = getLineNumberFromOffset(tagCheckHtml, match.index);
     const isSelfClosing = raw.endsWith('/>');
     const isClosing = raw.startsWith('</');
 
@@ -587,7 +591,6 @@ export function validateArticleHtml(
   });
 
   // 3. Spintax balance check
-  const spintax = analyzeSpintax(html);
   for (const line of spintax.unbalancedLines) {
     issues.push({
       id: `spintax-${line}-${issues.length}`,
