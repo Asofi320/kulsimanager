@@ -61,12 +61,6 @@ export function sanitizeArticleHtml(rawHtml: string, allowEmbedIframes = true): 
     if (href && !isSafeHttpUrl(href) && !href.startsWith('#') && !href.startsWith('/') && !href.startsWith('mailto:')) {
       anchor.removeAttribute('href');
     }
-    if (anchor.getAttribute('target') === '_blank') {
-      const existing = (anchor.getAttribute('rel') || '').split(/\s+/).filter(Boolean);
-      if (!existing.includes('noopener')) existing.push('noopener');
-      if (!existing.includes('noreferrer')) existing.push('noreferrer');
-      anchor.setAttribute('rel', existing.join(' '));
-    }
   });
 
   doc.querySelectorAll('iframe').forEach((iframe) => {

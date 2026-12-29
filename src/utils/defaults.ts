@@ -12,7 +12,7 @@ export const DEFAULT_BULK_LINKS: BulkLinkSettings = {
   bulkKeywordsText: '',
   urlsPerArticle: 2,
   rel: 'dofollow',
-  target: '_blank',
+  target: '_self',
   autoAppendIfMissing: true,
   placementMode: 'random',
   batchIndex: 0,

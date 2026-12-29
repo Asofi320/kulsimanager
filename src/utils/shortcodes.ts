@@ -50,17 +50,13 @@ function extractDomain(rawUrl: string): string {
 
 function buildRelAttr(
   rel: TargetUrlEntry['rel'],
-  target: TargetUrlEntry['target'],
-  relOnly = false
+  _target: TargetUrlEntry['target'],
+  _relOnly = false
 ): string {
-  const parts: string[] = [];
   if (rel && rel !== 'dofollow') {
-    parts.push(rel);
+    return ` rel="${rel}"`;
   }
-  if (!relOnly && target === '_blank') {
-    parts.push('noopener', 'noreferrer');
-  }
-  return parts.length > 0 ? ` rel="${parts.join(' ')}"` : '';
+  return '';
 }
 
 function buildAnchorTag(
@@ -74,9 +70,8 @@ function buildAnchorTag(
     return escapeHtmlText(text || url);
   }
   const safeHref = escapeHtmlAttr(normalized);
-  const targetAttr = !relOnly && entry.target === '_blank' ? ' target="_blank"' : '';
   const relAttr = buildRelAttr(entry.rel, entry.target, relOnly);
-  return `<a href="${safeHref}"${targetAttr}${relAttr}>${escapeHtmlText(text || normalized)}</a>`;
+  return `<a href="${safeHref}"${relAttr}>${escapeHtmlText(text || normalized)}</a>`;
 }
 
 function toEmbedUrl(rawUrl: string): string | null {
@@ -154,9 +149,8 @@ function renderShortcode(
       const alt = escapeHtmlAttr(entry.primaryAnchor || entry.brandedAnchor || domain);
       const imgTag = `<img src="${escapeHtmlAttr(imgUrl)}" alt="${alt}" loading="lazy" />`;
       if (isSafeHttpUrl(url)) {
-        const targetAttr = !relOnly && entry.target === '_blank' ? ' target="_blank"' : '';
         const relAttr = buildRelAttr(entry.rel, entry.target, relOnly);
-        return `<a href="${escapeHtmlAttr(url)}"${targetAttr}${relAttr}>${imgTag}</a>`;
+        return `<a href="${escapeHtmlAttr(url)}"${relAttr}>${imgTag}</a>`;
       }
       return imgTag;
     }
