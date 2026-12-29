@@ -1535,6 +1535,7 @@ export default function App() {
             onNextSequence={() => handleStepSequence(1)}
             onCopySource={(sourceCode) => void handleCopyText(sourceCode, 'Preview source code')}
             onCopySlug={(slugText) => void handleCopyText(slugText, 'H1 slug')}
+            onCopyNotify={(label) => showBanner('success', `${label} copied to clipboard.`)}
           />
         </section>
 

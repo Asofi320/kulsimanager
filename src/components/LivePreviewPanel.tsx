@@ -1,20 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Code2,
   Copy,
   Eye,
-  Monitor,
+  FileCode2,
+  FileText,
+  Heading1,
+  Link2,
   Maximize2,
+  Monitor,
   RefreshCw,
   Smartphone,
+  Sparkles,
   Tablet,
 } from 'lucide-react';
 import type { PreviewViewport, SpintaxOrder } from '../types';
 import {
   buildPreviewSourceHtml,
   buildPreviewSrcDoc,
+  extractPlainText,
   sanitizeArticleHtml,
   toUrlSlug,
 } from '../utils/htmlProcessor';
@@ -41,7 +48,10 @@ interface LivePreviewPanelProps {
   onNextSequence?: () => void;
   onCopySource?: (sourceCode: string) => void;
   onCopySlug?: (slug: string) => void;
+  onCopyNotify?: (label: string) => void;
 }
+
+type CopyActionKey = 'formatted' | 'html' | 'text' | 'title' | 'slug';
 
 const VIEWPORT_WIDTHS: Record<PreviewViewport, string> = {
   desktop: 'w-full max-w-[920px]',
@@ -49,6 +59,78 @@ const VIEWPORT_WIDTHS: Record<PreviewViewport, string> = {
   mobile: 'w-[375px] max-w-full',
   full: 'w-full',
 };
+
+async function copyPlainTextFallback(text: string): Promise<boolean> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    textarea.style.top = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function copyRichHtml(htmlContent: string, plainText: string): Promise<boolean> {
+  if (
+    typeof ClipboardItem !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.write === 'function'
+  ) {
+    try {
+      const item = new ClipboardItem({
+        'text/html': new Blob([htmlContent], { type: 'text/html' }),
+        'text/plain': new Blob([plainText], { type: 'text/plain' }),
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    } catch {
+      // Fall through to selection-based rich copy
+    }
+  }
+
+  try {
+    const container = document.createElement('div');
+    container.contentEditable = 'true';
+    container.style.position = 'fixed';
+    container.style.left = '-9999px';
+    container.style.top = '0';
+    container.style.opacity = '0';
+    container.innerHTML = htmlContent;
+    document.body.appendChild(container);
+
+    const range = document.createRange();
+    range.selectNodeContents(container);
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    const ok = document.execCommand('copy');
+    selection?.removeAllRanges();
+    document.body.removeChild(container);
+    if (ok) return true;
+  } catch {
+    // Fall through to plain text copy
+  }
+
+  return copyPlainTextFallback(plainText);
+}
 
 export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   title,
@@ -72,8 +154,19 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   onNextSequence,
   onCopySource,
   onCopySlug,
+  onCopyNotify,
 }) => {
   const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
+  const [copiedKey, setCopiedKey] = useState<CopyActionKey | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const sanitizedHtml = useMemo(
     () => sanitizeArticleHtml(html, allowEmbedIframes),
@@ -95,13 +188,78 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     [title, sanitizedHtml]
   );
 
-  const handleCopySource = () => {
-    if (onCopySource) {
-      onCopySource(previewSourceCode);
+  const previewPlainText = useMemo(() => {
+    const bodyText = extractPlainText(sanitizedHtml);
+    const cleanTitle = title.trim();
+    if (cleanTitle && bodyText) return `${cleanTitle}\n\n${bodyText}`;
+    return cleanTitle || bodyText;
+  }, [title, sanitizedHtml]);
+
+  const markCopied = (key: CopyActionKey, label: string) => {
+    setCopiedKey(key);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedKey(null);
+    }, 1800);
+    onCopyNotify?.(label);
+  };
+
+  const handleCopyAction = async (key: CopyActionKey) => {
+    if (key === 'formatted') {
+      if (!previewSourceCode.trim()) return;
+      const ok = await copyRichHtml(previewSourceCode, previewPlainText);
+      if (ok) markCopied('formatted', 'Formatted article');
       return;
     }
-    void navigator.clipboard.writeText(previewSourceCode);
+
+    if (key === 'html') {
+      if (!previewSourceCode.trim()) return;
+      if (onCopySource) {
+        onCopySource(previewSourceCode);
+        setCopiedKey('html');
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1800);
+        return;
+      }
+      const ok = await copyPlainTextFallback(previewSourceCode);
+      if (ok) markCopied('html', 'Preview HTML');
+      return;
+    }
+
+    if (key === 'text') {
+      if (!previewPlainText.trim()) return;
+      const ok = await copyPlainTextFallback(previewPlainText);
+      if (ok) markCopied('text', 'Preview plain text');
+      return;
+    }
+
+    if (key === 'title') {
+      const cleanTitle = title.trim();
+      if (!cleanTitle) return;
+      const ok = await copyPlainTextFallback(cleanTitle);
+      if (ok) markCopied('title', 'Article title');
+      return;
+    }
+
+    if (key === 'slug') {
+      if (!resolvedSlug) return;
+      if (onCopySlug) {
+        onCopySlug(resolvedSlug);
+        setCopiedKey('slug');
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1800);
+        return;
+      }
+      const ok = await copyPlainTextFallback(resolvedSlug);
+      if (ok) markCopied('slug', 'H1 slug');
+    }
   };
+
+  const hasContent = previewSourceCode.trim().length > 0;
+  const hasTitle = title.trim().length > 0;
+  const hasSlug = resolvedSlug.length > 0;
 
   return (
     <div className="flex flex-col h-full bg-[#111827] border border-[#1e293b] rounded-xl overflow-hidden">
@@ -153,7 +311,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
             </button>
           </div>
 
-          {viewMode === 'preview' ? (
+          {viewMode === 'preview' && (
             <div className="flex items-center p-0.5 bg-[#0b1120] border border-[#1e293b] rounded-lg">
               {(
                 [
@@ -179,15 +337,6 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
                 </button>
               ))}
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleCopySource}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#162138] hover:bg-[#1f3154] border border-[#2d3d56] text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy Source</span>
-            </button>
           )}
 
           <button
@@ -199,6 +348,109 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
+
+      {/* Preview Copy Bar (works in both Preview & Source Code modes) */}
+      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 bg-[#0e1526] border-b border-[#1e293b]">
+        <span className="text-[11px] font-medium text-slate-400 mr-1 flex items-center gap-1 whitespace-nowrap shrink-0">
+          <Copy className="w-3 h-3" />
+          <span>Copy:</span>
+        </span>
+
+        <button
+          type="button"
+          disabled={!hasContent}
+          onClick={() => void handleCopyAction('formatted')}
+          title="Copy rich formatted article (keeps headings, bold, lists, tables, and clickable links for WordPress/Docs)"
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
+            copiedKey === 'formatted'
+              ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-300'
+              : 'bg-[#162138] hover:bg-[#1f3154] border-[#2d3d56] text-slate-200'
+          }`}
+        >
+          {copiedKey === 'formatted' ? (
+            <Check className="w-3.5 h-3.5" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5 text-blue-300" />
+          )}
+          <span>{copiedKey === 'formatted' ? 'Copied' : 'Formatted'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasContent}
+          onClick={() => void handleCopyAction('html')}
+          title="Copy rendered preview HTML source (with H1 title and resolved links)"
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
+            copiedKey === 'html'
+              ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-300'
+              : 'bg-[#162138] hover:bg-[#1f3154] border-[#2d3d56] text-slate-200'
+          }`}
+        >
+          {copiedKey === 'html' ? (
+            <Check className="w-3.5 h-3.5" />
+          ) : (
+            <FileCode2 className="w-3.5 h-3.5" />
+          )}
+          <span>{copiedKey === 'html' ? 'Copied' : 'HTML'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasContent}
+          onClick={() => void handleCopyAction('text')}
+          title="Copy clean plain text of the rendered article"
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
+            copiedKey === 'text'
+              ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-300'
+              : 'bg-[#162138] hover:bg-[#1f3154] border-[#2d3d56] text-slate-200'
+          }`}
+        >
+          {copiedKey === 'text' ? (
+            <Check className="w-3.5 h-3.5" />
+          ) : (
+            <FileText className="w-3.5 h-3.5" />
+          )}
+          <span>{copiedKey === 'text' ? 'Copied' : 'Text'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasTitle}
+          onClick={() => void handleCopyAction('title')}
+          title="Copy resolved preview title"
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
+            copiedKey === 'title'
+              ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-300'
+              : 'bg-[#162138] hover:bg-[#1f3154] border-[#2d3d56] text-slate-200'
+          }`}
+        >
+          {copiedKey === 'title' ? (
+            <Check className="w-3.5 h-3.5" />
+          ) : (
+            <Heading1 className="w-3.5 h-3.5" />
+          )}
+          <span>{copiedKey === 'title' ? 'Copied' : 'Title'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasSlug}
+          onClick={() => void handleCopyAction('slug')}
+          title="Copy URL slug"
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
+            copiedKey === 'slug'
+              ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-300'
+              : 'bg-[#162138] hover:bg-[#1f3154] border-[#2d3d56] text-slate-200'
+          }`}
+        >
+          {copiedKey === 'slug' ? (
+            <Check className="w-3.5 h-3.5" />
+          ) : (
+            <Link2 className="w-3.5 h-3.5" />
+          )}
+          <span>{copiedKey === 'slug' ? 'Copied' : 'Slug'}</span>
+        </button>
       </div>
 
       {/* Sandboxed iframe stage OR preview HTML source code */}
@@ -226,11 +478,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  onCopySlug
-                    ? onCopySlug(resolvedSlug)
-                    : void navigator.clipboard.writeText(resolvedSlug)
-                }
+                onClick={() => void handleCopyAction('slug')}
                 className="flex items-center gap-1 px-2 py-1 rounded bg-[#162138] hover:bg-[#1f3154] border border-[#2d3d56] text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
               >
                 <Copy className="w-3 h-3" />
