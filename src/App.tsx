@@ -165,7 +165,7 @@ export default function App() {
   // Layout panels
   const [bottomTab, setBottomTab] = useState<BottomTab>('links');
   const [bottomOpen, setBottomOpen] = useState<boolean>(true);
-  const [bulkPanelOpen, setBulkPanelOpen] = useState<boolean>(true);
+  const [bulkPanelOpen, setBulkPanelOpen] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
 
   // Status & dialogs
@@ -469,21 +469,34 @@ export default function App() {
       spintaxOrder === 'sequence' && sequenceTotal > 1
         ? (sequenceIndex + 1) % sequenceTotal
         : sequenceIndex;
+    const nextBulkBatch =
+      bulkBatch.totalBatches > 1
+        ? (bulkBatch.currentBatch + 1) % bulkBatch.totalBatches
+        : bulkLinks.batchIndex;
     setPreviewSeed(nextSeed);
     if (spintaxOrder === 'sequence') {
       setSequenceIndex(nextSeq);
     }
+    if (bulkBatch.totalBatches > 1) {
+      updateActiveArticle((prev) => ({
+        ...prev,
+        bulkLinks: {
+          ...(prev.bulkLinks ?? DEFAULT_BULK_LINKS),
+          batchIndex: nextBulkBatch,
+        },
+      }));
+    }
     const baseHtml = isShowingProcessed && activeArticle.hasProcessedOutput
       ? activeArticle.processedHtml
       : activeArticle.originalHtml;
-    const replaced = resolveHtmlForArticle(baseHtml, activeArticle, undefined, nextSeed, nextSeq);
+    const replaced = resolveHtmlForArticle(baseHtml, activeArticle, nextBulkBatch, nextSeed, nextSeq);
     const rawTitle = activeArticle.title || activeArticle.defaultTitle || '';
     const nextTitle =
       spinMode === 'none'
         ? rawTitle
         : spintaxOrder === 'sequence'
-          ? spinSpintaxInSequence(rawTitle, nextSeq + bulkLinks.batchIndex)
-          : spinSpintaxHtmlSafe(rawTitle, createSeededRng(nextSeed + 997 + bulkLinks.batchIndex * 31));
+          ? spinSpintaxInSequence(rawTitle, nextSeq + nextBulkBatch)
+          : spinSpintaxHtmlSafe(rawTitle, createSeededRng(nextSeed + 997 + nextBulkBatch * 31));
     setManualPreviewSnapshot({
       title: nextTitle,
       html: replaced.html,
@@ -492,15 +505,17 @@ export default function App() {
     setPreviewRefreshKey((k) => k + 1);
     showBanner(
       'success',
-      spintaxOrder === 'sequence' && sequenceTotal > 1
-        ? `Preview updated to sequence ${nextSeq + 1}/${sequenceTotal}.`
-        : replaced.bulkAssignedCount > 0
-          ? `Preview updated (${replaced.bulkAssignedCount} bulk URL${replaced.bulkAssignedCount === 1 ? '' : 's'} placed in article).`
-          : replaced.replacedCount > 0
-            ? `Preview updated (${replaced.replacedCount} shortcode${replaced.replacedCount === 1 ? '' : 's'} resolved into HTML links).`
-            : 'Preview updated with fresh spintax output.'
+      bulkBatch.totalBatches > 1
+        ? `Preview updated to Article ${nextBulkBatch + 1}/${bulkBatch.totalBatches} (next bulk URL & keyword).`
+        : spintaxOrder === 'sequence' && sequenceTotal > 1
+          ? `Preview updated to sequence ${nextSeq + 1}/${sequenceTotal}.`
+          : replaced.bulkAssignedCount > 0
+            ? `Preview updated (${replaced.bulkAssignedCount} bulk URL${replaced.bulkAssignedCount === 1 ? '' : 's'} placed in article).`
+            : replaced.replacedCount > 0
+              ? `Preview updated (${replaced.replacedCount} shortcode${replaced.replacedCount === 1 ? '' : 's'} resolved into HTML links).`
+              : 'Preview updated with fresh spintax output.'
     );
-  }, [activeArticle, bulkLinks.batchIndex, isShowingProcessed, resolveHtmlForArticle, sequenceIndex, sequenceTotal, showBanner, spinMode, spintaxOrder]);
+  }, [activeArticle, bulkBatch.currentBatch, bulkBatch.totalBatches, bulkLinks.batchIndex, isShowingProcessed, resolveHtmlForArticle, sequenceIndex, sequenceTotal, showBanner, spinMode, spintaxOrder, updateActiveArticle]);
 
   const handleStepSequence = useCallback(
     (delta: number) => {
@@ -524,6 +539,8 @@ export default function App() {
   const handleBulkLinksChange = useCallback(
     (next: BulkLinkSettings) => {
       updateActiveArticle((prev) => ({ ...prev, bulkLinks: next }));
+      setManualPreviewSnapshot(null);
+      setPreviewRefreshKey((k) => k + 1);
     },
     [updateActiveArticle]
   );

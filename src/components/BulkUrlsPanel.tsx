@@ -106,6 +106,22 @@ export const BulkUrlsPanel: React.FC<BulkUrlsPanelProps> = ({
         </div>
       </div>
 
+      {/* Compact active URLs & keywords bar shown even in Hide mode */}
+      {!open && batch.entries.length > 0 && (
+        <div className="px-3.5 py-2 bg-[#0e1526] border-t border-[#1e293b] text-[11px] text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-semibold text-blue-300 whitespace-nowrap shrink-0">
+            Active in Preview (Article {batch.currentBatch + 1}/{batch.totalBatches}):
+          </span>
+          {batch.entries.map((e) => (
+            <span key={e.id} className="inline-flex items-center gap-1 min-w-0 max-w-full">
+              <span className="font-medium text-slate-100 truncate">{e.primaryAnchor}</span>
+              <span className="text-slate-500">→</span>
+              <span className="font-mono text-blue-300/90 truncate">{e.url}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
       {open && (
         <div className="p-3.5 border-t border-[#1e293b] space-y-3">
           {/* Two side-by-side bulk textareas */}
@@ -255,7 +271,7 @@ export const BulkUrlsPanel: React.FC<BulkUrlsPanelProps> = ({
           {batch.entries.length > 0 && (
             <div className="px-3 py-2 rounded-lg bg-[#0e1526] border border-[#1e293b] text-[11px] text-slate-300">
               <span className="font-semibold text-blue-300">
-                Active in Preview (Article {batch.currentBatch + 1}):
+                Active in Preview (Article {batch.currentBatch + 1}/{batch.totalBatches}):
               </span>{' '}
               {batch.entries.map((e, i) => (
                 <span key={e.id}>

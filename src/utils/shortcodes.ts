@@ -388,10 +388,11 @@ export function buildBulkTargetEntries(
     };
   }
 
-  const totalBatches = Math.max(1, Math.ceil(validUrls.length / perArticle));
-  const safeBatch = ((batchIndex % totalBatches) + totalBatches) % totalBatches;
-  const start = safeBatch * perArticle;
   const sliceCount = Math.min(perArticle, validUrls.length);
+  const totalItems = Math.max(validUrls.length, keywords.length);
+  const totalBatches = Math.max(1, Math.ceil(totalItems / sliceCount));
+  const safeBatch = ((batchIndex % totalBatches) + totalBatches) % totalBatches;
+  const start = safeBatch * sliceCount;
   const entries: TargetUrlEntry[] = [];
 
   for (let i = 0; i < sliceCount; i += 1) {
@@ -411,7 +412,7 @@ export function buildBulkTargetEntries(
       brandedAnchor: domain,
       partialAnchor: kw,
       plainUrl: url,
-      additionalKeywords: keywords.join(', '),
+      additionalKeywords: kw,
       mediaUrl: '',
       linkType: 'contextual',
       rel: bulk.rel,
