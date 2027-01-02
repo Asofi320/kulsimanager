@@ -399,9 +399,14 @@ export default function App() {
     [editorValue, settings.shortcodeConfigs, activeArticle.siteBaseDomain]
   );
 
+  const sanitizedPreviewHtml = useMemo(
+    () => sanitizeArticleHtml(previewHtml, settings.allowEmbedIframes),
+    [previewHtml, settings.allowEmbedIframes]
+  );
+
   const detectedLinks = useMemo(
-    () => extractDetectedLinks(editorValue, activeArticle.siteBaseDomain),
-    [editorValue, activeArticle.siteBaseDomain]
+    () => extractDetectedLinks(sanitizedPreviewHtml, activeArticle.siteBaseDomain),
+    [sanitizedPreviewHtml, activeArticle.siteBaseDomain]
   );
 
   const validationIssues = useMemo(
@@ -1391,20 +1396,12 @@ export default function App() {
             onCopySource={(sourceCode) => void handleCopyText(sourceCode, 'Preview source code')}
             onCopySlug={(slugText) => void handleCopyText(slugText, 'H1 slug')}
             onCopyNotify={(label) => showBanner('success', `${label} copied to clipboard.`)}
-            activeLinks={(bulkBatch.entries.length > 0 ? bulkBatch.entries : targetBatch.entries).map(
-              (entry) => ({
-                id: entry.id,
-                anchor:
-                  entry.primaryAnchor ||
-                  entry.partialAnchor ||
-                  entry.brandedAnchor ||
-                  entry.additionalKeywords.split(',')[0]?.trim() ||
-                  entry.genericAnchor ||
-                  entry.url,
-                url: entry.url,
-                rel: entry.rel,
-              })
-            )}
+            activeLinks={detectedLinks.map((link) => ({
+              id: link.id,
+              anchor: link.anchorText || link.href,
+              url: link.href,
+              rel: link.rel || 'dofollow',
+            }))}
           />
         </section>
 

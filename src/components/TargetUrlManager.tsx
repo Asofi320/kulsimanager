@@ -663,11 +663,11 @@ export const TargetUrlManager: React.FC<TargetUrlManagerProps> = ({
       {/* Auto-detected existing links */}
       <div className="pt-4 border-t border-[#1e293b]">
         <h4 className="text-xs font-semibold text-slate-200 mb-2">
-          Existing Links Detected in Article ({detectedLinks.length})
+          Links Used in Preview ({detectedLinks.length})
         </h4>
         {detectedLinks.length === 0 ? (
           <p className="text-xs text-slate-500">
-            No &lt;a&gt; tags detected in the current editor content.
+            No &lt;a&gt; links in the current article preview.
           </p>
         ) : (
           <div className="overflow-x-auto border border-[#1e293b] rounded-lg">
