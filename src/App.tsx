@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import {
   AlertCircle,
   CheckCircle2,
@@ -8,7 +7,6 @@ import {
   ClipboardCopy,
   Copy,
   Download,
-  FileText,
   FolderOpen,
   Languages,
   RefreshCw,
@@ -23,20 +21,15 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { HtmlCodeEditor, type HtmlCodeEditorHandle } from './components/HtmlCodeEditor';
 import { LivePreviewPanel } from './components/LivePreviewPanel';
 import { QualityValidationPanel } from './components/QualityValidationPanel';
-import { ShortcodeBar } from './components/ShortcodeBar';
 import { TargetUrlManager } from './components/TargetUrlManager';
-import { TranslationPanel } from './components/TranslationPanel';
-import { VariationsPanel } from './components/VariationsPanel';
-import { fetchAiStatus, requestAiSpin, requestTranslation } from './services/aiService';
+import { requestAiSpin, requestTranslation } from './services/aiService';
 import type {
-  AiStatus,
   AppSettings,
   Article,
   ArticleVersion,
   BulkLinkSettings,
   PreviewViewport,
   RelOption,
-  ShortcodeKey,
   SpinMode,
   SpintaxOrder,
   SpinVariation,
@@ -78,7 +71,7 @@ import {
 } from './utils/spintax';
 import { loadWorkspace, saveWorkspace } from './utils/storage';
 
-type BottomTab = 'links' | 'validation' | 'spintax' | 'translation' | 'settings';
+type BottomTab = 'links' | 'validation';
 
 interface BannerMessage {
   type: 'success' | 'error' | 'info';
@@ -148,8 +141,8 @@ export default function App() {
   const [spinMode, setSpinMode] = useState<SpinMode>('spin-both');
   const [spintaxOrder, setSpintaxOrder] = useState<SpintaxOrder>('sequence');
   const [sequenceIndex, setSequenceIndex] = useState<number>(0);
-  const [translateAnchors, setTranslateAnchors] = useState<boolean>(false);
-  const [variationCount, setVariationCount] = useState<number>(3);
+  const translateAnchors = false;
+  const variationCount = 3;
   const [previewSeed, setPreviewSeed] = useState<number>(101);
 
   // Editor & preview view state
@@ -169,7 +162,6 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
 
   // Status & dialogs
-  const [aiStatus, setAiStatus] = useState<AiStatus>({ aiConfigured: false, checked: false });
   const [isTranslating, setIsTranslating] = useState<boolean>(false);
   const [isSpinning, setIsSpinning] = useState<boolean>(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
@@ -228,10 +220,6 @@ export default function App() {
       }
       if (mounted) setHydrated(true);
     })();
-
-    fetchAiStatus().then((status) => {
-      if (mounted) setAiStatus({ aiConfigured: status.aiConfigured, checked: true });
-    });
 
     return () => {
       mounted = false;
@@ -603,24 +591,6 @@ export default function App() {
     showBanner('info', 'Cleared bulk URLs and bulk keywords.');
   }, [showBanner, updateActiveArticle]);
 
-  const handleInsertShortcode = useCallback((token: string) => {
-    editorRef.current?.insertAtCursor(token);
-  }, []);
-
-  const handleUpdateShortcodeToken = useCallback((key: ShortcodeKey, token: string) => {
-    setSettings((prev) => ({
-      ...prev,
-      shortcodeConfigs: prev.shortcodeConfigs.map((sc) =>
-        sc.key === key ? { ...sc, token } : sc
-      ),
-    }));
-  }, []);
-
-  const handleResetShortcodes = useCallback(() => {
-    setSettings((prev) => ({ ...prev, shortcodeConfigs: DEFAULT_SHORTCODES }));
-    showBanner('info', 'Shortcode syntax reset to defaults.');
-  }, [showBanner]);
-
   const handleJumpToLine = useCallback((line: number) => {
     editorRef.current?.goToLine(line);
   }, []);
@@ -800,8 +770,6 @@ export default function App() {
         createdAt: now,
       }));
       updateActiveArticle((prev) => ({ ...prev, variations }));
-      setBottomTab('spintax');
-      setBottomOpen(true);
       showBanner(
         'success',
         `Generated ${variations.length} spintax variation(s) ${spintaxOrder === 'sequence' ? 'in sequence' : 'randomly'}.`
@@ -809,9 +777,7 @@ export default function App() {
       return;
     }
 
-    // No spintax detected -> jump to Spintax tab or run AI variations
-    setBottomTab('spintax');
-    setBottomOpen(true);
+    // No spintax detected -> run AI variations
     setIsSpinning(true);
     const res = await requestAiSpin({
       title: activeArticle.title,
@@ -837,90 +803,6 @@ export default function App() {
     updateActiveArticle((prev) => ({ ...prev, variations }));
     showBanner('success', `Generated ${variations.length} AI variation(s).`);
   }, [activeArticle.originalHtml, activeArticle.title, appendSnapshot, sequenceIndex, sequenceTotal, showBanner, spinMode, spintaxOrder, updateActiveArticle, variationCount]);
-
-  const handleGenerateSpintaxVariations = useCallback(() => {
-    const generated = generateSpintaxVariations(
-      activeArticle.title,
-      activeArticle.originalHtml,
-      variationCount,
-      spintaxOrder
-    );
-    const now = new Date().toISOString();
-    const variations: SpinVariation[] = generated.map((g, i) => ({
-      id: `var-${Date.now()}-${i}`,
-      index: i + 1,
-      title: g.title,
-      html: g.html,
-      source: 'spintax',
-      createdAt: now,
-    }));
-    updateActiveArticle((prev) => ({ ...prev, variations }));
-    showBanner(
-      'success',
-      `Generated ${variations.length} variation(s) ${spintaxOrder === 'sequence' ? 'in sequence' : 'randomly'} (HTML preserved).`
-    );
-  }, [activeArticle.originalHtml, activeArticle.title, showBanner, spintaxOrder, updateActiveArticle, variationCount]);
-
-  const handleGenerateAiVariations = useCallback(async () => {
-    setIsSpinning(true);
-    const res = await requestAiSpin({
-      title: activeArticle.title,
-      html: activeArticle.originalHtml,
-      mode: 'variations',
-      scope: 'both',
-      variationCount,
-    });
-    setIsSpinning(false);
-    if (!res.ok || !res.data) {
-      showBanner('error', res.error || 'AI variations request failed.');
-      return;
-    }
-    const now = new Date().toISOString();
-    const variations: SpinVariation[] = (res.data.variations || []).map((v, i) => ({
-      id: `var-ai-${Date.now()}-${i}`,
-      index: i + 1,
-      title: v.title,
-      html: v.html,
-      source: 'ai',
-      createdAt: now,
-    }));
-    updateActiveArticle((prev) => ({ ...prev, variations }));
-    showBanner('success', `Generated ${variations.length} AI variation(s).`);
-  }, [activeArticle.originalHtml, activeArticle.title, showBanner, updateActiveArticle, variationCount]);
-
-  const handleDownloadAllZip = useCallback(async () => {
-    if (activeArticle.variations.length === 0) return;
-    const zip = new JSZip();
-    const base = sanitizeFilename(activeArticle.name);
-    for (let i = 0; i < activeArticle.variations.length; i += 1) {
-      const v = activeArticle.variations[i];
-      const replaced = resolveHtmlForArticle(v.html, activeArticle, i);
-      const sanitized = sanitizeArticleHtml(replaced.html, settings.allowEmbedIframes);
-      const doc = buildStandaloneHtmlDocument(v.title, sanitized);
-      zip.file(`${base}-variation-${v.index}.html`, doc);
-    }
-    const blob = await zip.generateAsync({ type: 'blob' });
-    downloadBlob(blob, `${base}-variations.zip`);
-    showBanner('success', `Downloaded ${activeArticle.variations.length} variations as ZIP.`);
-  }, [activeArticle, resolveHtmlForArticle, settings.allowEmbedIframes, showBanner]);
-
-  const handleApplyVariation = useCallback(
-    (variation: SpinVariation) => {
-      if (variation.source === 'spintax') {
-        setSequenceIndex(Math.max(variation.index - 1, 0));
-      }
-      updateActiveArticle((prev) => ({
-        ...prev,
-        processedHtml: variation.html,
-        hasProcessedOutput: true,
-        title: variation.source === 'ai' ? variation.title : prev.title,
-      }));
-      setIsShowingProcessed(true);
-      setPreviewRefreshKey((k) => k + 1);
-      showBanner('success', `Loaded Variation #${variation.index} into preview (original preserved).`);
-    },
-    [showBanner, updateActiveArticle]
-  );
 
   // Handlers: Translation
   const runTranslation = useCallback(
@@ -948,8 +830,6 @@ export default function App() {
       setIsTranslating(false);
 
       if (!res.ok || !res.data) {
-        setBottomTab('translation');
-        setBottomOpen(true);
         showBanner('error', res.error || 'Translation request failed.');
         return;
       }
@@ -966,9 +846,7 @@ export default function App() {
       };
 
       updateActiveArticle((prev) => ({ ...prev, lastTranslation: result }));
-      setBottomTab('translation');
-      setBottomOpen(true);
-      showBanner('success', `Translated to ${res.data.targetLanguage}. Review comparison below.`);
+      showBanner('success', `Translated to ${res.data.targetLanguage}.`);
     },
     [
       activeArticle.originalHtml,
@@ -978,24 +856,6 @@ export default function App() {
       translateAnchors,
       updateActiveArticle,
     ]
-  );
-
-  const handleApplyTranslation = useCallback(
-    (result: TranslationResult) => {
-      appendSnapshot(`Before applying ${result.targetLanguage} translation`);
-      updateActiveArticle((prev) => ({
-        ...prev,
-        title: result.isSelection ? prev.title : result.translatedTitle,
-        processedHtml: result.isSelection
-          ? prev.originalHtml.replace(result.originalHtml, result.translatedHtml)
-          : result.translatedHtml,
-        hasProcessedOutput: true,
-      }));
-      setIsShowingProcessed(true);
-      setPreviewRefreshKey((k) => k + 1);
-      showBanner('success', `Applied ${result.targetLanguage} translation to Processed output.`);
-    },
-    [appendSnapshot, showBanner, updateActiveArticle]
   );
 
   // Handlers: Multi-Article Management
@@ -1162,20 +1022,6 @@ export default function App() {
             className="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
           >
             Validation
-          </button>
-          <button
-            type="button"
-            onClick={() => handleJumpToBottomTab('spintax')}
-            className="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-          >
-            Spintax
-          </button>
-          <button
-            type="button"
-            onClick={() => handleJumpToBottomTab('translation')}
-            className="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-          >
-            Translation
           </button>
         </nav>
 
@@ -1465,14 +1311,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* THIRD SECTION: Shortcode Buttons */}
-        <ShortcodeBar
-          shortcodes={settings.shortcodeConfigs}
-          onInsert={handleInsertShortcode}
-          onUpdateToken={handleUpdateShortcodeToken}
-          onResetTokens={handleResetShortcodes}
-        />
-
         {/* BULK URLS & BULK KEYWORDS */}
         <BulkUrlsPanel
           value={bulkLinks}
@@ -1553,6 +1391,20 @@ export default function App() {
             onCopySource={(sourceCode) => void handleCopyText(sourceCode, 'Preview source code')}
             onCopySlug={(slugText) => void handleCopyText(slugText, 'H1 slug')}
             onCopyNotify={(label) => showBanner('success', `${label} copied to clipboard.`)}
+            activeLinks={(bulkBatch.entries.length > 0 ? bulkBatch.entries : targetBatch.entries).map(
+              (entry) => ({
+                id: entry.id,
+                anchor:
+                  entry.primaryAnchor ||
+                  entry.partialAnchor ||
+                  entry.brandedAnchor ||
+                  entry.additionalKeywords.split(',')[0]?.trim() ||
+                  entry.genericAnchor ||
+                  entry.url,
+                url: entry.url,
+                rel: entry.rel,
+              })
+            )}
           />
         </section>
 
@@ -1573,9 +1425,6 @@ export default function App() {
                         ? `Validation (${validationIssues.length} · ${errorCount} err)`
                         : `Stats & Validation (${validationIssues.length})`,
                   },
-                  { id: 'spintax', label: `Spintax & Variations (${activeArticle.variations.length})` },
-                  { id: 'translation', label: 'Translation' },
-                  { id: 'settings', label: 'Advanced Settings' },
                 ] as Array<{ id: BottomTab; label: string }>
               ).map((tab) => (
                 <button
@@ -1665,146 +1514,6 @@ export default function App() {
                   issues={validationIssues}
                   onJumpToLine={handleJumpToLine}
                 />
-              )}
-
-              {bottomTab === 'spintax' && (
-                <VariationsPanel
-                  originalTitle={activeArticle.title}
-                  originalHtml={activeArticle.originalHtml}
-                  variations={activeArticle.variations}
-                  variationCount={variationCount}
-                  spintaxOrder={spintaxOrder}
-                  onSpintaxOrderChange={(order) => {
-                    setSpintaxOrder(order);
-                    setSequenceIndex(0);
-                  }}
-                  onVariationCountChange={setVariationCount}
-                  onGenerateSpintaxVariations={handleGenerateSpintaxVariations}
-                  onGenerateAiVariations={() => void handleGenerateAiVariations()}
-                  onDownloadAllZip={() => void handleDownloadAllZip()}
-                  onApplyVariation={handleApplyVariation}
-                  onCopyText={(txt, lbl) => void handleCopyText(txt, lbl)}
-                  onDownloadHtml={handleDownloadHtml}
-                  isBusy={isSpinning}
-                  aiConfigured={aiStatus.aiConfigured}
-                />
-              )}
-
-              {bottomTab === 'translation' && (
-                <TranslationPanel
-                  translation={activeArticle.lastTranslation}
-                  targetLanguage={effectiveLanguage}
-                  translateAnchors={translateAnchors}
-                  onTranslateAnchorsChange={setTranslateAnchors}
-                  onTranslateFull={() => void runTranslation(false)}
-                  onTranslateSelection={() => void runTranslation(true)}
-                  onApplyTranslation={handleApplyTranslation}
-                  onCopyText={(txt, lbl) => void handleCopyText(txt, lbl)}
-                  aiConfigured={aiStatus.aiConfigured}
-                  isBusy={isTranslating}
-                />
-              )}
-
-              {bottomTab === 'settings' && (
-                <div className="space-y-4 max-w-2xl">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-100">
-                      Workspace &amp; Preview Settings
-                    </h3>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Control preview sanitization, auto-refresh behavior, and local snapshots.
-                    </p>
-                  </div>
-
-                  <div className="space-y-3 divide-y divide-[#1e293b]">
-                    <label className="flex items-start justify-between gap-4 pt-2">
-                      <div>
-                        <div className="text-xs font-medium text-slate-200">
-                          Auto-update live preview while typing
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          Turn off for extremely large HTML files to update only when clicking Update Preview.
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={settings.autoUpdatePreview}
-                        onChange={(e) =>
-                          setSettings((prev) => ({
-                            ...prev,
-                            autoUpdatePreview: e.target.checked,
-                          }))
-                        }
-                        className="mt-1 accent-[#2563eb]"
-                      />
-                    </label>
-
-                    <label className="flex items-start justify-between gap-4 pt-3">
-                      <div>
-                        <div className="text-xs font-medium text-slate-200">
-                          Allow HTTPS iframe embeds in preview
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          Renders video and embed shortcodes inside a restricted nested sandbox. Scripts remain disabled at the preview frame level.
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={settings.allowEmbedIframes}
-                        onChange={(e) =>
-                          setSettings((prev) => ({
-                            ...prev,
-                            allowEmbedIframes: e.target.checked,
-                          }))
-                        }
-                        className="mt-1 accent-[#2563eb]"
-                      />
-                    </label>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
-                      <div>
-                        <div className="text-xs font-medium text-slate-200">
-                          Default Title Value
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          Stored title restored when clicking Default Title Value.
-                        </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={activeArticle.defaultTitle}
-                        onChange={(e) =>
-                          updateActiveArticle((prev) => ({
-                            ...prev,
-                            defaultTitle: e.target.value,
-                          }))
-                        }
-                        className="w-full sm:w-80 px-3 py-1.5 rounded-lg bg-[#0e1526] border border-[#2d3d56] focus:border-[#3b82f6] focus:outline-none text-xs text-slate-100"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          appendSnapshot('Manual snapshot');
-                          showBanner('success', 'Version snapshot saved locally.');
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#162138] hover:bg-[#1f3154] border border-[#2d3d56] text-xs font-medium text-slate-200"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        <span>Save Version Snapshot</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDrawerOpen(true)}
-                        className="px-3 py-1.5 rounded-lg bg-[#162138] hover:bg-[#1f3154] border border-[#2d3d56] text-xs font-medium text-slate-200"
-                      >
-                        Open Articles &amp; History
-                      </button>
-                    </div>
-                  </div>
-                </div>
               )}
             </div>
           )}

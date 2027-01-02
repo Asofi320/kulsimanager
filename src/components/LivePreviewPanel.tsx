@@ -49,9 +49,10 @@ interface LivePreviewPanelProps {
   onCopySource?: (sourceCode: string) => void;
   onCopySlug?: (slug: string) => void;
   onCopyNotify?: (label: string) => void;
+  activeLinks?: Array<{ id: string; anchor: string; url: string; rel?: string }>;
 }
 
-type CopyActionKey = 'formatted' | 'html' | 'text' | 'title' | 'slug';
+type CopyActionKey = 'formatted' | 'html' | 'text' | 'title' | 'slug' | 'used-keywords' | 'used-urls';
 
 const VIEWPORT_WIDTHS: Record<PreviewViewport, string> = {
   desktop: 'w-full max-w-[920px]',
@@ -155,9 +156,10 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   onCopySource,
   onCopySlug,
   onCopyNotify,
+  activeLinks = [],
 }) => {
   const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
-  const [copiedKey, setCopiedKey] = useState<CopyActionKey | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -195,7 +197,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     return cleanTitle || bodyText;
   }, [title, sanitizedHtml]);
 
-  const markCopied = (key: CopyActionKey, label: string) => {
+  const markCopied = (key: string, label: string) => {
     setCopiedKey(key);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -452,6 +454,121 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
           <span>{copiedKey === 'slug' ? 'Copied' : 'Slug'}</span>
         </button>
       </div>
+
+      {/* Active URLs & Keywords currently used in Article Preview */}
+      {activeLinks.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-[#0a101d] border-b border-[#1e293b] text-[11px] text-slate-300">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+            <span className="font-semibold text-blue-300 whitespace-nowrap shrink-0">
+              Used Links ({activeLinks.length}):
+            </span>
+            {activeLinks.map((item) => (
+              <span
+                key={item.id}
+                className="inline-flex items-center gap-1 min-w-0 max-w-full"
+              >
+                <button
+                  type="button"
+                  title="Click to copy keyword"
+                  onClick={() => {
+                    if (!item.anchor) return;
+                    void copyPlainTextFallback(item.anchor).then((ok) => {
+                      if (ok) markCopied(`kw-${item.id}`, 'Keyword');
+                    });
+                  }}
+                  className="font-medium text-emerald-300 hover:underline truncate cursor-pointer"
+                >
+                  {copiedKey === `kw-${item.id}` ? 'Copied' : item.anchor || '—'}
+                </button>
+                <span className="text-slate-500">→</span>
+                <button
+                  type="button"
+                  title="Click to copy URL"
+                  onClick={() => {
+                    void copyPlainTextFallback(item.url).then((ok) => {
+                      if (ok) markCopied(`url-${item.id}`, 'URL');
+                    });
+                  }}
+                  className="font-mono text-slate-300 hover:text-white hover:underline truncate cursor-pointer"
+                >
+                  {copiedKey === `url-${item.id}` ? 'Copied' : item.url}
+                </button>
+                {item.rel && item.rel !== 'dofollow' && (
+                  <span className="text-slate-500 shrink-0">({item.rel})</span>
+                )}
+              </span>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const text = activeLinks
+                  .map((item) => item.anchor || '')
+                  .filter(Boolean)
+                  .join('\n');
+                if (!text) return;
+                void copyPlainTextFallback(text).then((ok) => {
+                  if (ok) markCopied('used-keywords', activeLinks.length > 1 ? 'Keywords' : 'Keyword');
+                });
+              }}
+              title="Copy used keyword(s)"
+              className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                copiedKey === 'used-keywords'
+                  ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-300'
+                  : 'bg-[#162138] hover:bg-[#1f3154] border-[#2d3d56] text-emerald-300'
+              }`}
+            >
+              {copiedKey === 'used-keywords' ? (
+                <Check className="w-3 h-3" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+              <span>
+                {copiedKey === 'used-keywords'
+                  ? 'Copied'
+                  : activeLinks.length > 1
+                    ? 'Copy Keywords'
+                    : 'Copy Keyword'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const text = activeLinks
+                  .map((item) => item.url)
+                  .filter(Boolean)
+                  .join('\n');
+                if (!text) return;
+                void copyPlainTextFallback(text).then((ok) => {
+                  if (ok) markCopied('used-urls', activeLinks.length > 1 ? 'URLs' : 'URL');
+                });
+              }}
+              title="Copy used URL(s)"
+              className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                copiedKey === 'used-urls'
+                  ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-300'
+                  : 'bg-[#162138] hover:bg-[#1f3154] border-[#2d3d56] text-slate-200'
+              }`}
+            >
+              {copiedKey === 'used-urls' ? (
+                <Check className="w-3 h-3" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+              <span>
+                {copiedKey === 'used-urls'
+                  ? 'Copied'
+                  : activeLinks.length > 1
+                    ? 'Copy URLs'
+                    : 'Copy URL'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Sandboxed iframe stage OR preview HTML source code */}
       {viewMode === 'preview' ? (
